@@ -1,11 +1,12 @@
 """Translate between Python resources, JSON and simple_switch_CLI data."""
+
 from __future__ import annotations
 
+import json
+import re
 from dataclasses import asdict
 from ipaddress import IPv4Address, IPv4Network, IPv6Address
-import json
 from pathlib import Path
-import re
 
 from .diagnostics import Error, Span
 from .ir import Parameter, Plan, Table
@@ -15,6 +16,7 @@ from .widths import UNSIGNED_TYPES, is_unsigned_type
 
 WIDTHS = {MAC: 48, Port: 9, IPv4Address: 32, IPv6Address: 128}
 WIDTHS.update({kind: kind.bits for kind in UNSIGNED_TYPES})
+_BY_NAME = {kind.__name__: bits for kind, bits in WIDTHS.items()}
 
 
 def describe(name: str, resource: Map, span: Span) -> Table:
@@ -23,30 +25,56 @@ def describe(name: str, resource: Map, span: Span) -> Table:
     if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", name):
         raise Error("E301", "Use an ASCII resource identifier on this target", span)
     key, value = resource.key_type, resource.value_type
+    if record_fields(value) and value.__getattribute__ is not object.__getattribute__:
+        raise Error("E101", f"{name}: dynamic record field access is unsupported", span)
     match = "lpm" if isinstance(resource, PrefixMap) else "exact"
     fields = record_fields(value) or (("value", value),)
     for field, _ in fields:
-        if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", field) or field in ("key", "present"):
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", field):
             raise Error("E301", f"Record field {field!r} conflicts with target metadata", span)
     parameters = tuple(Parameter(n, kind, WIDTHS[kind]) for n, kind in fields)
-    return Table(name, "p4py_" + name, match, resource.capacity,
-                 Parameter("key", key, WIDTHS[key]), parameters, span)
+    return Table(
+        name,
+        "p4py_" + name,
+        match,
+        resource.capacity,
+        Parameter("key", key, WIDTHS[key]),
+        parameters,
+        span,
+    )
 
 
 def schema(plan: Plan) -> list[dict]:
     items = []
     for name, table in sorted(plan.tables.items()):
-        items.append({
-            "id": name, "kind": table.match, "capacity": table.capacity,
-            "table": table.symbol, "action": table.symbol + "_hit",
-            "key_type": table.key.kind.__name__, "key_bits": table.key.bits,
-            "parameters": [{"name": p.name, "type": p.kind.__name__, "bits": p.bits}
-                           for p in table.parameters],
-            "action_bits": sum(p.bits for p in table.parameters), "source": asdict(table.span),
-        })
+        items.append(
+            {
+                "id": name,
+                "kind": table.match,
+                "capacity": table.capacity,
+                "table": table.symbol,
+                "action": table.action,
+                "key_type": table.key.kind.__name__,
+                "key_bits": table.key.bits,
+                "parameters": [
+                    {"name": p.name, "type": p.kind.__name__, "bits": p.bits}
+                    for p in table.parameters
+                ],
+                "action_bits": sum(p.bits for p in table.parameters),
+                "source": asdict(table.span),
+            }
+        )
     for name, (size, span) in sorted(plan.counters.items()):
-        items.append({"id": name, "kind": "counter", "size": size, "unit": "packets",
-                      "symbol": "p4py_" + name, "source": asdict(span)})
+        items.append(
+            {
+                "id": name,
+                "kind": "counter",
+                "size": size,
+                "unit": "packets",
+                "symbol": "p4py_" + name,
+                "source": asdict(span),
+            }
+        )
     return items
 
 
@@ -78,9 +106,13 @@ def populate(resources: dict[str, Map], entries: dict):
             raise ValueError(f"{name}: entries must be a JSON object")
         table = resources[name].clone()
         for key, value in records.items():
-            if (table.key_type is Port or is_unsigned_type(table.key_type)) and isinstance(key, str):
+            if (table.key_type is Port or is_unsigned_type(table.key_type)) and isinstance(
+                key, str
+            ):
                 key = int(key, 10)
-            decoded = IPv4Network(key) if isinstance(table, PrefixMap) else _decode(table.key_type, key)
+            decoded = (
+                IPv4Network(key) if isinstance(table, PrefixMap) else _decode(table.key_type, key)
+            )
             table[decoded] = _decode(table.value_type, value)
         pending[name] = table
     resources.update(pending)
@@ -97,10 +129,66 @@ def encoded_entries(plan: Plan, resources: dict[str, Map]) -> list[dict]:
                 encoded = f"0x{int(key.network_address):0{digits}x}/{key.prefixlen}"
             else:
                 encoded = f"0x{int(key):0{digits}x}"
-            parameters = [int(getattr(value, n)) for n, _ in fields] if fields else [int(value)]
+            parameters = (
+                [int(object.__getattribute__(value, n)) for n, _ in fields]
+                if fields
+                else [int(value)]
+            )
             rows.append({"resource": name, "key": encoded, "parameters": parameters})
     rows.sort(key=lambda row: (row["resource"], row["key"]))
     return rows
+
+
+def _check_schema(row):
+    name = row["id"]
+    if not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", name):
+        raise ValueError("Invalid resource identifier")
+    symbol = "p4py_" + name
+    if row["kind"] == "counter":
+        if row["symbol"] != symbol or type(row["size"]) is not int or not 0 < row["size"] < 2**31:
+            raise ValueError("Invalid counter")
+        return
+    if (
+        row["kind"] not in ("exact", "lpm")
+        or row["table"] != symbol
+        or row["action"] != "hit_" + symbol
+        or type(row["capacity"]) is not int
+        or not 0 < row["capacity"] < 2**31
+    ):
+        raise ValueError("Invalid table declaration")
+    if (
+        type(row["key_bits"]) is not int
+        or _BY_NAME[row["key_type"]] != row["key_bits"]
+        or (row["kind"] == "lpm" and row["key_type"] != "IPv4Address")
+    ):
+        raise ValueError("Invalid key type")
+    parameters = row["parameters"]
+    if (
+        not isinstance(parameters, list)
+        or not parameters
+        or any(type(p["bits"]) is not int or p["bits"] != _BY_NAME[p["type"]] for p in parameters)
+        or sum(p["bits"] for p in parameters) != row["action_bits"]
+    ):
+        raise ValueError("Invalid action layout")
+
+
+def _check_key(key, table):
+    if not isinstance(key, str):
+        raise ValueError("Expected a string key")
+    address, sep, prefix = key.partition("/")
+    width = table["key_bits"]
+    if not re.fullmatch(r"0x[0-9a-f]+", address) or int(address, 16) >= 1 << width:
+        raise ValueError("Invalid encoded key")
+    value = int(address, 16)
+    if table["key_type"] == "Port":
+        Port(value)
+    if table["kind"] == "lpm":
+        if not re.fullmatch(r"[0-9]+", prefix):
+            raise ValueError("Invalid prefix length")
+        return IPv4Network((value, int(prefix)))
+    if sep:
+        raise ValueError("Unexpected prefix length")
+    return value
 
 
 def table_commands(directory: str | Path) -> list[str]:
@@ -109,34 +197,40 @@ def table_commands(directory: str | Path) -> list[str]:
     try:
         schema_file = json.loads((path / "resources.json").read_text(encoding="utf-8"))
         entries = json.loads((path / "entries.json").read_text(encoding="utf-8"))
-        if schema_file["version"] != 1 or entries["version"] != 1:
+        if any(
+            type(obj["version"]) is not int or obj["version"] != 1 for obj in (schema_file, entries)
+        ):
             raise ValueError("Unsupported schema version")
-        tables = {r["id"]: r for r in schema_file["resources"]}
+        if not isinstance(schema_file["resources"], list) or not isinstance(
+            entries["entries"], list
+        ):
+            raise ValueError("Expected lists of resources and entries")
+        tables, seen = {}, {}
+        for resource in schema_file["resources"]:
+            _check_schema(resource)
+            name = resource["id"]
+            if name in tables:
+                raise ValueError("Repeated resource")
+            tables[name], seen[name] = resource, set()
         commands = []
         for row in entries["entries"]:
             table = tables[row["resource"]]
             key = row["key"]
             names = [table["table"], table["action"]]
-            if not all(re.fullmatch(r"p4py_\w+", name, re.ASCII) for name in names):
-                raise ValueError("Invalid symbol")
-            address, sep, length = key.partition("/")
-            if (not re.fullmatch(r"0x[0-9a-f]+", address)
-                    or not 1 <= table["key_bits"] <= 128 or int(address, 16) >= 1 << table["key_bits"]):
-                raise ValueError("Invalid encoded key")
-            if table["kind"] == "lpm":
-                if not re.fullmatch(r"[0-9]+", length) or int(length) > table["key_bits"]:
-                    raise ValueError("Invalid prefix length")
-            elif sep:
-                raise ValueError("Unexpected prefix length")
+            typed_key = _check_key(key, table)
+            installed = seen[table["id"]]
+            if typed_key in installed or len(installed) >= table["capacity"]:
+                raise ValueError("Repeated key or table capacity exceeded")
+            installed.add(typed_key)
             parameters = []
             for param, value in zip(table["parameters"], row["parameters"], strict=True):
-                if (type(value) is not int or not 1 <= param["bits"] <= 128
-                        or not 0 <= value < 1 << param["bits"]):
+                if type(value) is not int or not 0 <= value < 1 << param["bits"]:
                     raise ValueError("Invalid action parameter")
                 if param["type"] == "Port":
                     Port(value)
                 parameters.append(str(value))
             commands.append(" ".join(["table_add", *names, key, "=>", *parameters]))
         return commands
-    except (ValueError, TypeError, KeyError, OSError) as exc:
-        raise Error("E502", f"Invalid control-plane data: {exc}", Span(path.name)) from None
+    except (ValueError, TypeError, KeyError, OSError, RecursionError) as exc:
+        reason = exc.strerror if isinstance(exc, OSError) else str(exc)
+        raise Error("E502", f"Invalid control-plane data: {reason}", Span(path.name)) from None

@@ -1,8 +1,9 @@
 """Independent stdlib packet fixtures for examples/ipv4_router.py."""
+
 from __future__ import annotations
 
-from ipaddress import IPv4Address
 import struct
+from ipaddress import IPv4Address
 
 _INPUT_DST = bytes.fromhex("020000000001")
 _INPUT_SRC = bytes.fromhex("020000000002")
@@ -38,7 +39,7 @@ def checksum(data: bytes) -> int:
     """Compute the RFC 1071 16-bit one's-complement internet checksum."""
     if len(data) % 2:
         data += b"\x00"
-    total = sum(int.from_bytes(data[i:i + 2], "big") for i in range(0, len(data), 2))
+    total = sum(int.from_bytes(data[i : i + 2], "big") for i in range(0, len(data), 2))
     while total >> 16:
         total = (total & 0xFFFF) + (total >> 16)
     return (~total) & 0xFFFF
@@ -59,19 +60,22 @@ def _ipv4_header(
     options: bytes = b"",
 ) -> bytes:
     ver_ihl = ((version & 0xF) << 4) | (ihl & 0xF)
-    head = struct.pack(
-        "!BBHHHBBH4s4s",
-        ver_ihl,
-        dscp_ecn,
-        total_length,
-        ident,
-        flags_frag,
-        ttl,
-        proto,
-        0,
-        IPv4Address(src).packed,
-        IPv4Address(dst).packed,
-    ) + options
+    head = (
+        struct.pack(
+            "!BBHHHBBH4s4s",
+            ver_ihl,
+            dscp_ecn,
+            total_length,
+            ident,
+            flags_frag,
+            ttl,
+            proto,
+            0,
+            IPv4Address(src).packed,
+            IPv4Address(dst).packed,
+        )
+        + options
+    )
     csum = checksum(head)
     return head[:10] + csum.to_bytes(2, "big") + head[12:]
 
@@ -120,7 +124,9 @@ def router_cases() -> list[tuple[str, bytes, int | None, bytes | None]]:
         forwarded("ttl_255_forward", ipv4_frame(dst="192.0.2.8", ttl=255), "192.0.2.0/24"),
         forwarded(
             "payload_preserve_padding",
-            ipv4_frame(src="198.51.100.2", dst="192.0.2.42", ttl=10, proto=17, payload=b"hello-p4py"),
+            ipv4_frame(
+                src="198.51.100.2", dst="192.0.2.42", ttl=10, proto=17, payload=b"hello-p4py"
+            ),
             "192.0.2.0/24",
         ),
         forwarded(
@@ -139,15 +145,37 @@ def router_cases() -> list[tuple[str, bytes, int | None, bytes | None]]:
         ("non_ipv4_drop", _pad(_INPUT_DST + _INPUT_SRC + (0x86DD).to_bytes(2, "big")), None, None),
         ("bad_version_drop", _pad(eth_ipv4 + _ipv4_header(version=6, ihl=5, ttl=2)), None, None),
         ("bad_ihl_short_drop", _pad(eth_ipv4 + _ipv4_header(version=4, ihl=4, ttl=2)), None, None),
-        ("bad_total_length_short_drop", _pad(eth_ipv4 + _ipv4_header(total_length=19, ttl=2)), None, None),
         (
-            "ipv4_options_drop",
-            _pad(eth_ipv4 + _ipv4_header(ihl=6, total_length=24, ttl=2, options=b"\x01\x01\x01\x00")),
+            "bad_total_length_short_drop",
+            _pad(eth_ipv4 + _ipv4_header(total_length=19, ttl=2)),
             None,
             None,
         ),
-        ("ipv4_more_fragments_drop", _pad(eth_ipv4 + _ipv4_header(flags_frag=0x2000, ttl=2)), None, None),
-        ("ipv4_fragment_offset_drop", _pad(eth_ipv4 + _ipv4_header(flags_frag=0x0001, ttl=2)), None, None),
+        (
+            "ipv4_options_drop",
+            _pad(
+                eth_ipv4 + _ipv4_header(ihl=6, total_length=24, ttl=2, options=b"\x01\x01\x01\x00")
+            ),
+            None,
+            None,
+        ),
+        (
+            "ipv4_more_fragments_drop",
+            _pad(eth_ipv4 + _ipv4_header(flags_frag=0x2000, ttl=2)),
+            None,
+            None,
+        ),
+        (
+            "ipv4_fragment_offset_drop",
+            _pad(eth_ipv4 + _ipv4_header(flags_frag=0x0001, ttl=2)),
+            None,
+            None,
+        ),
         ("truncated_ipv4_header_drop", ipv4_frame(dst="192.0.2.8", ttl=2)[:33], None, None),
-        ("truncated_ipv4_payload_drop", _pad(eth_ipv4 + _ipv4_header(total_length=50, ttl=2)), None, None),
+        (
+            "truncated_ipv4_payload_drop",
+            _pad(eth_ipv4 + _ipv4_header(total_length=50, ttl=2)),
+            None,
+            None,
+        ),
     ]

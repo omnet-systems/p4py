@@ -1,4 +1,5 @@
 """Locate callback source and check registration without executing it."""
+
 from __future__ import annotations
 
 import ast
@@ -7,9 +8,10 @@ import io
 import tokenize
 import types
 import warnings
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, NoReturn
+from typing import NoReturn
 
 from .diagnostics import Error, Span
 
@@ -22,6 +24,7 @@ _MISSING = object()
 @dataclass(frozen=True)
 class Binding:
     """A reachable construction value watched by the original Python callback."""
+
     name: str
     span: Span
     expected: object
@@ -33,8 +36,12 @@ class Binding:
         except (AttributeError, ValueError):
             value = _MISSING
         if value is not self.expected:
-            raise Error("E101", f"{self.name} changed after registration", self.span,
-                        "Construct a new session after changing configuration.")
+            raise Error(
+                "E101",
+                f"{self.name} changed after registration",
+                self.span,
+                "Construct a new session after changing configuration.",
+            )
 
 
 @dataclass(frozen=True, eq=False)
@@ -51,11 +58,14 @@ class Source:
         fn = self.fn
         if name in fn.__code__.co_freevars:
             cell = fn.__closure__[fn.__code__.co_freevars.index(name)]
+
             def read():
                 return cell.cell_contents
         else:
+
             def read():
                 return fn.__globals__.get(name, fn.__builtins__.get(name, _MISSING))
+
         return Binding(name, self.span(node), self.env[name], read)
 
     def span(self, node: ast.AST) -> Span:
@@ -79,8 +89,13 @@ def _span(file: str, lines: tuple[str, ...], node: ast.AST) -> Span:
         # AST offsets count UTF-8 bytes.
         return len(lines[line - 1].encode()[:offset].decode(errors="ignore")) + 1
 
-    return Span(file, node.lineno, column(node.lineno, node.col_offset),
-                node.end_lineno, column(node.end_lineno, node.end_col_offset))
+    return Span(
+        file,
+        node.lineno,
+        column(node.lineno, node.col_offset),
+        node.end_lineno,
+        column(node.end_lineno, node.end_col_offset),
+    )
 
 
 def _parse(path: Path) -> _Parsed:
@@ -102,8 +117,11 @@ def _parse(path: Path) -> _Parsed:
         end_line, end_column = error.end_lineno or line, error.end_offset or 0
         if (end_line, end_column) <= (line, column):
             end_line, end_column = line, column + 1
-        raise Error("E101", f"Invalid Python source: {error.msg}",
-                    Span(file, line, column, end_line, end_column)) from None
+        raise Error(
+            "E101",
+            f"Invalid Python source: {error.msg}",
+            Span(file, line, column, end_line, end_column),
+        ) from None
     except UnicodeError:
         raise Error("E101", "Source does not match its declared encoding", Span(file)) from None
     except (ValueError, RecursionError, MemoryError):
@@ -121,6 +139,25 @@ def _contains(root: types.CodeType, wanted: types.CodeType) -> bool:
     return False
 
 
+def _private_names(tree: ast.Module, node: ast.FunctionDef) -> None:
+    """Match the lexical class prefix used in the function's compiled names."""
+    enclosing = [
+        cls for cls in ast.walk(tree) if isinstance(cls, ast.ClassDef) and node in ast.walk(cls)
+    ]
+    if not enclosing or not (prefix := enclosing[-1].name.lstrip("_")):
+        return
+
+    def mangle(name):
+        return "_" + prefix + name if name.startswith("__") and not name.endswith("__") else name
+
+    # This tree is private to resolve(). Keep the original line/column offsets.
+    for child in ast.walk(node):
+        if isinstance(child, ast.Name):
+            child.id = mangle(child.id)
+        elif isinstance(child, ast.arg):
+            child.arg = mangle(child.arg)
+
+
 def resolve(fn: object) -> Source:
     """Find the definition and live environment of a function or bound method."""
     receiver = None
@@ -136,13 +173,18 @@ def resolve(fn: object) -> Source:
     if code.co_name == "<lambda>":
         raise Error("E101", "Lambda functions are unsupported", where, "Use a def statement.")
     if not path.is_file():
-        raise Error("E101", "Function source is unavailable", where,
-                    "Define the function in a Python file.")
+        raise Error(
+            "E101", "Function source is unavailable", where, "Define the function in a Python file."
+        )
 
     parsed = _parse(path)
-    found = [n for n in ast.walk(parsed.tree) if isinstance(n, _FUNCTIONS)
-             and n.name == code.co_name
-             and min([n.lineno, *(d.lineno for d in n.decorator_list)]) == code.co_firstlineno]
+    found = [
+        n
+        for n in ast.walk(parsed.tree)
+        if isinstance(n, _FUNCTIONS)
+        and n.name == code.co_name
+        and min([n.lineno, *(d.lineno for d in n.decorator_list)]) == code.co_firstlineno
+    ]
     # Comparing code rejects files edited since import and exec with a borrowed filename.
     if len(found) != 1 or not _contains(parsed.code, code):
         raise Error("E101", "Function does not match one definition in its source file", where)
@@ -160,14 +202,23 @@ def resolve(fn: object) -> Source:
     if "__wrapped__" in vars(fn):
         reject("Wrapped functions are unsupported")
     args = node.args
-    if (args.posonlyargs or args.vararg or args.kwonlyargs or args.kwarg or args.defaults
-            or fn.__defaults__ or fn.__kwdefaults__ or getattr(node, "type_params", None)):
+    if (
+        args.posonlyargs
+        or args.vararg
+        or args.kwonlyargs
+        or args.kwarg
+        or args.defaults
+        or fn.__defaults__
+        or fn.__kwdefaults__
+        or getattr(node, "type_params", None)
+    ):
         reject("Only plain positional parameters without defaults are supported")
     if bound and not args.args:
         reject("Bound method has no receiver parameter")
 
+    _private_names(parsed.tree, node)
     env = {**fn.__builtins__, **fn.__globals__}
-    for name, cell in zip(code.co_freevars, fn.__closure__ or ()):
+    for name, cell in zip(code.co_freevars, fn.__closure__ or (), strict=True):
         try:
             env[name] = cell.cell_contents
         except ValueError:
@@ -246,10 +297,19 @@ class _Names(ast.NodeVisitor):
     def visit_FunctionDef(self, node):
         self.scope.bind(node.name, node)
         args = node.args
-        params = [*args.posonlyargs, *args.args, *args.kwonlyargs,
-                  *filter(None, (args.vararg, args.kwarg))]
-        for item in (*node.decorator_list, *args.defaults, *args.kw_defaults, node.returns,
-                     *(p.annotation for p in params)):
+        params = [
+            *args.posonlyargs,
+            *args.args,
+            *args.kwonlyargs,
+            *filter(None, (args.vararg, args.kwarg)),
+        ]
+        for item in (
+            *node.decorator_list,
+            *args.defaults,
+            *args.kw_defaults,
+            node.returns,
+            *(p.annotation for p in params),
+        ):
             if item:
                 self.visit(item)
         self.inside("function", [*(ast.Name(p.arg, ast.Store()) for p in params), *node.body])
@@ -260,8 +320,12 @@ class _Names(ast.NodeVisitor):
         args = node.args
         for item in filter(None, (*args.defaults, *args.kw_defaults)):
             self.visit(item)
-        params = [*args.posonlyargs, *args.args, *args.kwonlyargs,
-                  *filter(None, (args.vararg, args.kwarg))]
+        params = [
+            *args.posonlyargs,
+            *args.args,
+            *args.kwonlyargs,
+            *filter(None, (args.vararg, args.kwarg)),
+        ]
         self.inside("function", [*(ast.Name(p.arg, ast.Store()) for p in params), node.body])
 
     def visit_ClassDef(self, node):

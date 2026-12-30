@@ -1,13 +1,14 @@
 """Contract and fixture tests for the seven M4 example programs."""
+
 from __future__ import annotations
 
-from ipaddress import IPv4Address
 import struct
 import unittest
+from ipaddress import IPv4Address
 
 from protocol_vectors import ENTRIES, arp_frame, protocol_cases, tcp_frame
 from router_vectors import checksum
-from support import example, EXAMPLES
+from support import example
 
 REMAINING_EXAMPLES = (
     "vlan",
@@ -87,7 +88,11 @@ class ProtocolFixtureTests(unittest.TestCase):
     def test_telemetry_sequence_contract(self):
         rows = protocol_cases()["telemetry"]
         self.assertEqual(len(rows), 3)
-        (_, arp_in, arp_port, arp_out), (_, ip1_in, ip1_port, ip1_out), (_, ip2_in, ip2_port, ip2_out) = rows
+        (
+            (_, arp_in, arp_port, arp_out),
+            (_, ip1_in, ip1_port, ip1_out),
+            (_, ip2_in, ip2_port, ip2_out),
+        ) = rows
         self.assertEqual(int.from_bytes(arp_in[12:14], "big"), 0x0806)
         self.assertIsNone(arp_port)
         self.assertIsNone(arp_out)

@@ -39,9 +39,18 @@ class MACTests(unittest.TestCase):
         self.assertEqual(copy.deepcopy(A), A)
 
     def test_malformed_text(self):
-        for text in ("", "02:00:00:00:00", "02:00:00:00:00:01:02", "2:0:0:0:0:1",
-                     "02-00-00-00-00-01", "020000000001", "0g:00:00:00:00:01",
-                     " 02:00:00:00:00:01", "02:00:00:00:00:01\n", "\u06602:00:00:00:00:01"):
+        for text in (
+            "",
+            "02:00:00:00:00",
+            "02:00:00:00:00:01:02",
+            "2:0:0:0:0:1",
+            "02-00-00-00-00-01",
+            "020000000001",
+            "0g:00:00:00:00:01",
+            " 02:00:00:00:00:01",
+            "02:00:00:00:00:01\n",
+            "\u06602:00:00:00:00:01",
+        ):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 MAC(text)
 
@@ -130,8 +139,15 @@ class MapTests(unittest.TestCase):
             Map[MAC, Port](4)
 
     def test_invalid_type_parameters(self):
-        for parameters in (MAC, (MAC,), (MAC, Port, Port), (int, Port), (MAC, bool),
-                           (MAC, None), ([], Port)):
+        for parameters in (
+            MAC,
+            (MAC,),
+            (MAC, Port, Port),
+            (int, Port),
+            (MAC, bool),
+            (MAC, None),
+            ([], Port),
+        ):
             with self.subTest(parameters=parameters), self.assertRaises(TypeError):
                 Map[parameters]
         with self.assertRaises(TypeError):
@@ -154,8 +170,14 @@ class MapTests(unittest.TestCase):
         keys = Map[Port, MAC](capacity=1)
         values = Map[MAC, Port](capacity=1)
         values[A] = 5
-        for port, error in ((None, TypeError), (False, TypeError), (1.0, TypeError),
-                            ("1", TypeError), (-1, ValueError), (511, ValueError)):
+        for port, error in (
+            (None, TypeError),
+            (False, TypeError),
+            (1.0, TypeError),
+            ("1", TypeError),
+            (-1, ValueError),
+            (511, ValueError),
+        ):
             with self.subTest(port=port):
                 with self.assertRaises(error):
                     keys.get(port)
@@ -198,9 +220,8 @@ class ActivationTests(unittest.TestCase):
         self.assertEqual(len(other), 0)
 
     def test_restores_after_an_exception(self):
-        with self.assertRaises(RuntimeError):
-            with activate({self.table: self.clone}):
-                raise RuntimeError
+        with self.assertRaises(RuntimeError), activate({self.table: self.clone}):
+            raise RuntimeError
         self.table[B] = 5
         self.assertEqual(self.table.get(B), 5)
 

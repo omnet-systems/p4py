@@ -9,3 +9,5 @@ The snapshot checker validates document links, source syntax, the registration i
 5. Exercise all example rows, independently recompute checksum expectations and compare both simulators to the fixture. Include random bounded fields with recorded seeds. Save a minimal reproducer on divergence.
 
 The fast suite needs no external toolchain. Integration jobs may report unavailable locally. Required release jobs fail if dependencies are missing or any required case is skipped. Record versions, counts, exclusions and artifacts per run.
+
+Follow the [verification guide](verification.md) for the commands, tool pins and clean wheel checks. The [compatibility matrix](compatibility.md) links each example to the behavior under test.

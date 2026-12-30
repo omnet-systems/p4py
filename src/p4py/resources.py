@@ -1,18 +1,20 @@
 """Hardware addresses, fixed-capacity tables and counters used by packet callbacks."""
+
 from __future__ import annotations
 
+import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, fields
+from enum import IntEnum
 from functools import partial
 from ipaddress import IPv4Address, IPv4Network, IPv6Address
-import re
 from types import MemberDescriptorType
 from typing import Generic, TypeVar, get_type_hints
 from weakref import WeakKeyDictionary
 
 from .values import Port
-from .widths import UNSIGNED_TYPES
+from .widths import UNSIGNED_TYPES, is_unsigned_type
 
 K = TypeVar("K")
 V = TypeVar("V")
@@ -118,10 +120,12 @@ def _inspect_record(kind: type) -> tuple[tuple[str, type], ...]:
         if not _is_scalar(field_type):
             raise TypeError(f"{name}.{field_name}: expected {_SCALARS}, got {field_type!r}")
         # A field must be plain storage, as other descriptors would run code on access.
-        attribute = next((vars(base)[field_name] for base in kind.__mro__
-                          if field_name in vars(base)), None)
+        attribute = next(
+            (vars(base)[field_name] for base in kind.__mro__ if field_name in vars(base)), None
+        )
         if type(attribute) is not MemberDescriptorType and any(
-                hasattr(type(attribute), hook) for hook in ("__get__", "__set__", "__delete__")):
+            hasattr(type(attribute), hook) for hook in ("__get__", "__set__", "__delete__")
+        ):
             raise TypeError(f"{name}.{field_name}: descriptor fields are unsupported")
     if hasattr(kind, "__del__"):
         raise TypeError(f"{name}: records with __del__ are unsupported")
@@ -220,8 +224,10 @@ class Map(Generic[K, V]):
 
     def items(self) -> tuple[tuple[K, V], ...]:
         """Return a snapshot of the entries in insertion order."""
-        return tuple((self._decode_key(key), _snapshot(self._value_type, value))
-                     for key, value in self._current()._entries.items())
+        return tuple(
+            (self._decode_key(key), _snapshot(self._value_type, value))
+            for key, value in self._current()._entries.items()
+        )
 
     def clone(self) -> Map[K, V]:
         """Return an independent table with the same types, capacity and entries."""
@@ -260,7 +266,7 @@ class PrefixMap(Map):
 class Counter:
     """A fixed array of packet counters constructed with Counter(size=n)."""
 
-    __slots__ = ("_size", "_counts")
+    __slots__ = ("_counts", "_size")
 
     def __init__(self, *, size: int):
         if type(size) is not int:
@@ -279,7 +285,9 @@ class Counter:
         return self if copies is None else copies.get(self, self)
 
     def _index(self, index: int) -> int:
-        if type(index) not in (int, Port, *UNSIGNED_TYPES):
+        if isinstance(index, IntEnum):
+            index = int.__index__(index)
+        if type(index) not in (int, Port) and not is_unsigned_type(type(index)):
             raise TypeError(f"a counter index must be an integer, got {type(index).__name__}")
         if not 0 <= index < self._size:
             raise IndexError(f"counter index must be in [0, {self._size - 1}], got {index}")

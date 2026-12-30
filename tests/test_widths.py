@@ -1,4 +1,5 @@
 """Explicit unsigned widths: identity, strict construction and widening arithmetic."""
+
 import copy
 import pickle
 import unittest
@@ -18,8 +19,9 @@ class WidthTests(unittest.TestCase):
                 kind = getattr(widths, name)
                 self.assertIs(unsigned_type(bits), kind)
                 self.assertTrue(issubclass(kind, int))
-                self.assertEqual((kind.__name__, kind.__module__, kind.bits),
-                                 (name, "p4py.widths", bits))
+                self.assertEqual(
+                    (kind.__name__, kind.__module__, kind.bits), (name, "p4py.widths", bits)
+                )
 
     def test_boundaries_of_every_width(self):
         for bits in range(1, 129):
@@ -48,8 +50,13 @@ class WidthTests(unittest.TestCase):
             u8(u16(256))
 
     def test_arithmetic_widens_to_int(self):
-        for value, expected in ((u8(255) + u8(1), 256), (u8(0) - 1, -1), (u8(255) * 2, 510),
-                                (u3(7) << 1, 14), (u9(511) & u8(15), 15)):
+        for value, expected in (
+            (u8(255) + u8(1), 256),
+            (u8(0) - 1, -1),
+            (u8(255) * 2, 510),
+            (u3(7) << 1, 14),
+            (u9(511) & u8(15), 15),
+        ):
             with self.subTest(expected=expected):
                 self.assertIs(type(value), int)
                 self.assertEqual(value, expected)

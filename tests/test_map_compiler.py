@@ -1,8 +1,10 @@
 """M2 lookup, presence, stable schema and control-plane contracts."""
+
 import json
 
-from p4py import Error, build, check
 from support import EXAMPLES, ProgramTest, cli
+
+from p4py import Error, build, check
 
 SWITCH = EXAMPLES / "ethernet_switch.py"
 PRELUDE = """from p4py import Map, MAC, Port
@@ -36,15 +38,19 @@ class LookupTests(ProgramTest):
             self.assertEqual((first / name).read_bytes(), (second / name).read_bytes())
         self.assertEqual(json.loads((first / "entries.json").read_text())["entries"], [])
         encoded = json.loads((second / "entries.json").read_text())["entries"]
-        self.assertEqual(encoded, [{"resource": "ports", "key": "0x020000000001",
-                                    "parameters": [2]}])
+        self.assertEqual(
+            encoded, [{"resource": "ports", "key": "0x020000000001", "parameters": [2]}]
+        )
         result = cli("table-commands", second)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(),
-                         f"table_add {table['table']} {table['action']} 0x020000000001 => 2")
+        self.assertEqual(
+            result.stdout.strip(),
+            f"table_add {table['table']} {table['action']} 0x020000000001 => 2",
+        )
 
     def test_alias_and_distinct_resource_bindings(self):
-        self.program("""
+        self.program(
+            """
             first = alias.get(frame.ethernet.dst)
             copy = first
             if copy is not None:
@@ -53,16 +59,23 @@ class LookupTests(ProgramTest):
             if second is None:
                 return drop()
             return send(second)
-        """, prelude=PRELUDE + "alias = ports\nbackup = Map[MAC, Port](capacity=3)")
+        """,
+            prelude=PRELUDE + "alias = ports\nbackup = Map[MAC, Port](capacity=3)",
+        )
         report = check(self.path)
-        self.assertEqual({r["id"]: r["capacity"] for r in report["resources"]},
-                         {"ports": 4, "backup": 3})
+        self.assertEqual(
+            {r["id"]: r["capacity"] for r in report["resources"]}, {"ports": 4, "backup": 3}
+        )
 
     def test_construction_data_has_stable_order_and_overrides(self):
-        self.program(LOOKUP, prelude=PRELUDE + """
+        self.program(
+            LOOKUP,
+            prelude=PRELUDE
+            + """
 ports[MAC("02:00:00:00:00:02")] = 2
 ports[MAC("02:00:00:00:00:01")] = 3
-""")
+""",
+        )
         build(self.path, self.out, entries={"ports": {"02:00:00:00:00:02": 0}})
         rows = json.loads((self.out / "entries.json").read_text())["entries"]
         self.assertEqual([r["parameters"] for r in rows], [[3], [0]])
@@ -70,7 +83,10 @@ ports[MAC("02:00:00:00:00:01")] = 3
     def test_missing_check_or_wrong_key_or_callback_write(self):
         for body, code in [
             ("return send(ports.get(frame.ethernet.dst))", "E201"),
-            ("p = ports.get(frame.ethernet.dst)\nif p is None: return send(p)\nreturn drop()", "E201"),
+            (
+                "p = ports.get(frame.ethernet.dst)\nif p is None: return send(p)\nreturn drop()",
+                "E201",
+            ),
             ("p = ports.get(frame.ethernet.ethertype)\nreturn drop()", "E102"),
             ("ports[frame.ethernet.src] = 2\nreturn drop()", "E101"),
         ]:
@@ -80,8 +96,12 @@ ports[MAC("02:00:00:00:00:01")] = 3
                 self.assertIn("handle", str(err))
 
     def test_cli_rejects_invalid_entries_before_writing(self):
-        for entries in ({"other": {}}, {"ports": {"invalid": 1}},
-                        {"ports": {"02:00:00:00:00:01": 511}}, {"ports": []}):
+        for entries in (
+            {"other": {}},
+            {"ports": {"invalid": 1}},
+            {"ports": {"02:00:00:00:00:01": 511}},
+            {"ports": []},
+        ):
             with self.subTest(entries=entries):
                 with self.assertRaises(Error):
                     build(SWITCH, self.out, entries=entries)

@@ -12,3 +12,5 @@ The construction phase may import third-party packages and read configuration. C
 | Collections | Compile-time dictionaries and tuples, hardware maps for live lookups | Runtime allocation of unbounded lists or dictionaries |
 
 Use annotations only when inference fails. Resolve a function separately for each supported argument shape. Reject recursive cycles with the call path. Preserve alias identity for packet views. If two aliases cannot be tracked across a structural edit, require a fresh field read. Never import a host function into the data plane by silently evaluating it during compilation.
+
+The [compatibility guide](compatibility.md) gives the exact forms and expansion budgets enforced by the release candidate.

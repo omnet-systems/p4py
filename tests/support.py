@@ -1,12 +1,12 @@
 """Source-level fixtures shared by compiler tests."""
-from pathlib import Path
+
 import importlib.util
 import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
@@ -27,7 +27,10 @@ def example(name):
 def cli(*args, stdin=""):
     return subprocess.run(
         [sys.executable, "-m", "p4py", *args],
-        text=True, capture_output=True, input=stdin, timeout=30,
+        text=True,
+        capture_output=True,
+        input=stdin,
+        timeout=30,
     )
 
 
@@ -52,6 +55,7 @@ class ProgramTest(unittest.TestCase):
 
     def rejected(self, code, **kwargs):
         from p4py import Error, check
+
         with self.assertRaises(Error) as cm:
             check(self.path, **kwargs)
         self.assertEqual(cm.exception.code, code, str(cm.exception))

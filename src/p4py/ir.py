@@ -1,4 +1,5 @@
 """Typed, bounded packet operations. Values here have no executable Python code."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -19,6 +20,10 @@ class Interval:
         return other.low <= self.low <= self.high <= other.high
 
 
+class ExpressionLimit(ValueError):
+    """An expression cannot be expanded safely on the target."""
+
+
 @dataclass(frozen=True)
 class Expr:
     op: str
@@ -26,6 +31,23 @@ class Expr:
     kind: type
     bounds: Interval
     width: int
+    nodes: int = field(init=False, compare=False, repr=False)
+    depth: int = field(init=False, compare=False, repr=False)
+
+    def __post_init__(self):
+        # Count uses, including shared subexpressions. A small unrolled loop
+        # can otherwise produce an exponentially large string of P4 operands.
+        operands = self.args
+        if self.op == "one_of":
+            value, choices = self.args
+            operands = (value,) * len(choices) + choices
+        children = [v for v in operands if isinstance(v, Expr)]
+        nodes = 1 + sum(child.nodes for child in children)
+        depth = 1 + max((child.depth for child in children), default=0)
+        if nodes > 4096 or depth > 128:
+            raise ExpressionLimit("Expression exceeds 4096 nodes or 128 levels after expansion")
+        object.__setattr__(self, "nodes", nodes)
+        object.__setattr__(self, "depth", depth)
 
 
 @dataclass(frozen=True)
@@ -67,6 +89,10 @@ class Table:
     key: Parameter
     parameters: tuple[Parameter, ...]
     span: Span
+
+    @property
+    def action(self) -> str:
+        return "hit_" + self.symbol
 
 
 @dataclass(frozen=True)
@@ -115,10 +141,10 @@ class Plan:
 
 def checksum_updates(edits):
     required = set()
-    for layer, field, _ in edits:
+    for layer, name, _ in edits:
         if layer == "ipv4":
             required.add("ipv4")
-            if field in ("src", "dst"):
+            if name in ("src", "dst"):
                 required.add("tcp")
         if layer == "tcp":
             required.add("tcp")

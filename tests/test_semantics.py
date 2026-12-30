@@ -1,8 +1,10 @@
 """Cross-module identity and snapshots at the callback boundary."""
+
 import json
 
-from p4py import Error, Session, build, check, send
 from support import ProgramTest, cli
+
+from p4py import Error, Session, build, check, send
 
 SAVED_VLAN = """from p4py import Ethernet, VLAN, drop, run, send
 
@@ -75,13 +77,18 @@ class IdentityTests(ProgramTest):
         self.assertEqual(json.loads(result.stdout)["port"], 1)
 
     def test_subclass_and_instance_overrides_are_not_hardware_primitives(self):
-        for code in ("class Dynamic(Map):\n    def get(self, key): return 3\nports = Dynamic[MAC, Port](capacity=3)",
-                     "ports = Map[MAC, Port](capacity=3)\nports.get = lambda k: 3"):
-            self.program("""
+        for code in (
+            "class Dynamic(Map):\n    def get(self, key): return 3\nports = Dynamic[MAC, Port](capacity=3)",
+            "ports = Map[MAC, Port](capacity=3)\nports.get = lambda k: 3",
+        ):
+            self.program(
+                """
                 port = ports.get(frame.ethernet.dst)
                 if port is None: return drop()
                 return send(port)
-            """, prelude="from p4py import MAC, Map, Port\n" + code)
+            """,
+                prelude="from p4py import MAC, Map, Port\n" + code,
+            )
             self.rejected("E101")
 
     def test_internal_metadata_cannot_be_read(self):
@@ -89,21 +96,27 @@ class IdentityTests(ProgramTest):
         self.rejected("E101")
 
     def test_scoped_ipv6_address_has_no_wire_value(self):
-        self.program("""
+        self.program(
+            """
             ip = frame.ipv6
             if ip is None: return drop()
             if ip.src == S: return send(1)
             return send(2)
-        """, prelude='from ipaddress import IPv6Address\nS = IPv6Address("fe80::1%eth0")')
+        """,
+            prelude='from ipaddress import IPv6Address\nS = IPv6Address("fe80::1%eth0")',
+        )
         self.rejected("E102")
 
     def test_static_method_binding_cannot_be_replaced(self):
         class Policy:
             def pick(self):
                 return 1
+
         policy = Policy()
+
         def receive(packet):
             return send(policy.pick())
+
         session = Session(receive)
         self.assertEqual(session.process(bytes(60)).port, 1)
         Policy.pick = lambda self: 9
@@ -111,11 +124,13 @@ class IdentityTests(ProgramTest):
             session.process(bytes(60))
 
     def test_record_class_constant_is_stable(self):
-        self.program("""
+        self.program(
+            """
             item = ports.get(frame.ethernet.dst)
             if item is None: return drop()
             return send(item.BACKUP)
-        """, prelude="""from dataclasses import dataclass
+        """,
+            prelude="""from dataclasses import dataclass
 from p4py import Map, MAC, Port
 @dataclass
 class Record:
@@ -124,7 +139,8 @@ class Record:
 
 ports = Map[MAC, Record](capacity=1)
 ports[MAC('00:00:00:00:00:00')] = Record(2)
-""")
+""",
+        )
         result = cli("simulate", self.path, stdin="00" * 60 + "\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["port"], 7)
@@ -132,15 +148,20 @@ ports[MAC('00:00:00:00:00:00')] = Record(2)
     def test_python_views_and_earlier_values(self):
         from layer_cases import tagged
         from router_vectors import ipv4_frame
+
         frame = ipv4_frame()
         single, double = tagged(frame, 100), tagged(tagged(frame, 42), 100)
-        for source, data, port, want in [(SAVED_VLAN, frame, 1, single),
-                                          (SAVED_REMOVE, double, 1, tagged(frame, 42)),
-                                          (SAVED_REMOVE, single, 2, frame)]:
+        for source, data, port, want in [
+            (SAVED_VLAN, frame, 1, single),
+            (SAVED_REMOVE, double, 1, tagged(frame, 42)),
+            (SAVED_REMOVE, single, 2, frame),
+        ]:
             with self.subTest(depth=len(data)):
                 self.source(source)
                 build(self.path, self.out)
                 proc = cli("simulate", self.path, stdin=data.hex() + "\n")
                 self.assertEqual(proc.returncode, 0, proc.stderr)
-                self.assertEqual(json.loads(proc.stdout),
-                                 {"decision": "send", "port": port, "frame_hex": want.hex()})
+                self.assertEqual(
+                    json.loads(proc.stdout),
+                    {"decision": "send", "port": port, "frame_hex": want.hex()},
+                )

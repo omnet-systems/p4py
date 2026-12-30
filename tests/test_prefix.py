@@ -1,9 +1,10 @@
 """Address scalars, dataclass records and longest-prefix lookup."""
+
+import unittest
 from dataclasses import InitVar, dataclass, field
 from enum import IntEnum
 from ipaddress import IPv4Address, IPv4Network, IPv6Address
 from typing import Annotated, ClassVar, Optional
-import unittest
 
 from p4py.resources import MAC, Map, PrefixMap, activate, record_fields
 from p4py.values import Port
@@ -50,8 +51,10 @@ class AddressTests(unittest.TestCase):
         class Address(IPv4Address):
             pass
 
-        for kind, bad in ((IPv4Address, (V6, "10.1.2.3", 1, None, Address(1), network("10.0.0.0/8"))),
-                          (IPv6Address, (V4, "::1", 1, None))):
+        for kind, bad in (
+            (IPv4Address, (V6, "10.1.2.3", 1, None, Address(1), network("10.0.0.0/8"))),
+            (IPv6Address, (V4, "::1", 1, None)),
+        ):
             table = Map[kind, kind](capacity=1)
             for value in bad:
                 with self.subTest(kind=kind, value=value):
@@ -75,6 +78,7 @@ class AddressTests(unittest.TestCase):
         class Loud(int):
             def _fail(self, *args):
                 raise AssertionError("user code ran")
+
             __int__ = __index__ = __le__ = __ge__ = __gt__ = __lt__ = _fail
 
         table = Map[MAC, Port](capacity=1)
@@ -90,8 +94,9 @@ class RecordTests(unittest.TestCase):
 
     def test_fields(self):
         self.assertEqual(record_fields(Route), (("port", Port), ("src", MAC), ("next_hop", MAC)))
-        self.assertEqual(record_fields(Tunnel),
-                         (("remote", IPv6Address), ("local", IPv4Address), ("port", Port)))
+        self.assertEqual(
+            record_fields(Tunnel), (("remote", IPv6Address), ("local", IPv4Address), ("port", Port))
+        )
         for kind in (MAC, Port, IPv4Address, IPv6Address):
             self.assertEqual(record_fields(kind), ())
 
@@ -130,10 +135,17 @@ class RecordTests(unittest.TestCase):
         incomplete = Route(1, A, B)
         del incomplete.src
         self.table[A] = Route(1, A, B)
-        for value, error in ((Route(511, A, B), ValueError), (Route(True, A, B), TypeError),
-                             (Route(1, str(A), B), TypeError), (Route(1, A, None), TypeError),
-                             (Child(1, A, B), TypeError), (incomplete, TypeError),
-                             (None, TypeError), ((1, A, B), TypeError), (Route, TypeError)):
+        for value, error in (
+            (Route(511, A, B), ValueError),
+            (Route(True, A, B), TypeError),
+            (Route(1, str(A), B), TypeError),
+            (Route(1, A, None), TypeError),
+            (Child(1, A, B), TypeError),
+            (incomplete, TypeError),
+            (None, TypeError),
+            ((1, A, B), TypeError),
+            (Route, TypeError),
+        ):
             with self.assertRaises(error):
                 self.table[A] = value
         self.assertEqual(self.table.items(), ((A, Route(1, A, B)),))
@@ -217,11 +229,25 @@ class RecordTests(unittest.TestCase):
             @dataclass
             class Record:
                 port: annotation = field(default=None)
+
             return Record
 
         kinds = [Empty, Nested, Unresolved, Descriptor, Builtin, Finalized, Undecorated, Plain]
-        kinds += [with_type(t) for t in (int, bool, str, bytes, object, IPv4Network, list[Port],
-                                         Optional[Port], Annotated[Port, 1], None)]
+        kinds += [
+            with_type(t)
+            for t in (
+                int,
+                bool,
+                str,
+                bytes,
+                object,
+                IPv4Network,
+                list[Port],
+                Optional[Port],
+                Annotated[Port, 1],
+                None,
+            )
+        ]
         for kind in [*kinds, int, None, Route(1, A, B)]:
             with self.subTest(kind=kind):
                 with self.assertRaises(TypeError):
@@ -242,12 +268,15 @@ class RecordTests(unittest.TestCase):
         module = types.ModuleType("p4py_test_records")
         sys.modules[module.__name__] = module
         try:
-            exec("from __future__ import annotations\n"
-                 "from dataclasses import dataclass\n"
-                 "from p4py.values import Port\n"
-                 "from p4py.resources import MAC, Map\n"
-                 "@dataclass\nclass Late:\n    port: Port\n"
-                 "table = Map[MAC, Late](capacity=1)\n", module.__dict__)
+            exec(
+                "from __future__ import annotations\n"
+                "from dataclasses import dataclass\n"
+                "from p4py.values import Port\n"
+                "from p4py.resources import MAC, Map\n"
+                "@dataclass\nclass Late:\n    port: Port\n"
+                "table = Map[MAC, Late](capacity=1)\n",
+                module.__dict__,
+            )
         finally:
             del sys.modules[module.__name__]
         self.assertEqual(record_fields(module.Late), (("port", Port),))
@@ -262,14 +291,24 @@ class PrefixMapTests(unittest.TestCase):
     def test_metadata(self):
         self.assertIsInstance(self.table, Map)
         self.assertIsInstance(self.table, PrefixMap)
-        self.assertEqual((self.table.capacity, self.table.key_type, self.table.value_type),
-                         (5, IPv4Address, Port))
+        self.assertEqual(
+            (self.table.capacity, self.table.key_type, self.table.value_type),
+            (5, IPv4Address, Port),
+        )
         self.assertIsNone(self.table.get(V4))
 
     def test_longest_match_in_any_insertion_order(self):
         prefixes = ["0.0.0.0/0", "10.0.0.0/8", "10.1.0.0/16", "10.1.2.0/24", "10.1.2.3/32"]
-        expected = {"10.1.2.3": 4, "10.1.2.4": 3, "10.1.3.0": 2, "10.2.0.0": 1,
-                    "11.0.0.0": 0, "9.255.255.255": 0, "0.0.0.0": 0, "255.255.255.255": 0}
+        expected = {
+            "10.1.2.3": 4,
+            "10.1.2.4": 3,
+            "10.1.3.0": 2,
+            "10.2.0.0": 1,
+            "11.0.0.0": 0,
+            "9.255.255.255": 0,
+            "0.0.0.0": 0,
+            "255.255.255.255": 0,
+        }
         for order in (range(5), reversed(range(5)), (2, 4, 0, 3, 1)):
             table = self.table.clone()
             for index in order:
@@ -312,8 +351,15 @@ class PrefixMapTests(unittest.TestCase):
         self.assertEqual(len(self.table), 0)
 
     def test_type_parameters(self):
-        for parameters in (IPv4Address, (IPv4Network, Port), (IPv6Address, Port), (MAC, Port),
-                           (Port, Port), (IPv4Address, int), (IPv4Address, Port, Port)):
+        for parameters in (
+            IPv4Address,
+            (IPv4Network, Port),
+            (IPv6Address, Port),
+            (MAC, Port),
+            (Port, Port),
+            (IPv4Address, int),
+            (IPv4Address, Port, Port),
+        ):
             with self.subTest(parameters=parameters), self.assertRaises(TypeError):
                 PrefixMap[parameters]
         with self.assertRaises(TypeError):

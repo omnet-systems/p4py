@@ -1,8 +1,10 @@
 """A separately bound protocol, optional access and contextual integer widths."""
+
 import json
 
-from p4py import check
 from support import ProgramTest, cli
+
+from p4py import check
 
 CUSTOM = """from p4py import Ethernet, protocol, bind, u3, u5, u16, run, send, drop
 
@@ -37,8 +39,12 @@ class ProtocolBindingTests(ProgramTest):
         report = check(self.path)
         self.assertEqual(report["parser"]["max_bytes"], 17)
         self.assertIn(["ethernet", "trace"], report["parser"]["paths"])
-        inputs = [DATA, DATA[:16], DATA[:15] + b"\xff\xff" + DATA[17:],
-                  DATA[:12] + b"\x88\xb6" + DATA[14:]]
+        inputs = [
+            DATA,
+            DATA[:16],
+            DATA[:15] + b"\xff\xff" + DATA[17:],
+            DATA[:12] + b"\x88\xb6" + DATA[14:],
+        ]
         result = cli("simulate", self.path, stdin="".join(data.hex() + "\n" for data in inputs))
         self.assertEqual(result.returncode, 0, result.stderr)
         rows = [json.loads(line) for line in result.stdout.splitlines()]
@@ -47,11 +53,13 @@ class ProtocolBindingTests(ProgramTest):
 
     def test_invalid_layout_and_duplicate_discriminators(self):
         declaration = "bind(Ethernet, Trace, ethertype=0x88b5)"
-        invalid = [CUSTOM.replace("path: u5", "path: u3"),
-                   CUSTOM.replace("path: u5", "path: int"),
-                   CUSTOM.replace("0x88b5", "0x0800"),
-                   CUSTOM.replace(declaration, declaration + "\n" + declaration),
-                   CUSTOM.replace("bind(Ethernet,", "bind(Trace,")]
+        invalid = [
+            CUSTOM.replace("path: u5", "path: u3"),
+            CUSTOM.replace("path: u5", "path: int"),
+            CUSTOM.replace("0x88b5", "0x0800"),
+            CUSTOM.replace(declaration, declaration + "\n" + declaration),
+            CUSTOM.replace("bind(Ethernet,", "bind(Trace,"),
+        ]
         for program in invalid:
             with self.subTest(program=program):
                 self.source(program)
@@ -62,15 +70,18 @@ class ProtocolBindingTests(ProgramTest):
         self.rejected("E201")
 
     def test_explicit_width_map_and_guarded_narrowing(self):
-        self.program("""
+        self.program(
+            """
             value = ports.get(frame.ethernet.dst)
             if value is None:
                 return drop()
             return send(value)
-        """, prelude="""from p4py import MAC, Map, u3
+        """,
+            prelude="""from p4py import MAC, Map, u3
 ports = Map[MAC, u3](capacity=1)
-ports[MAC('02:00:00:00:00:01')] = 7""")
-        table, = check(self.path)["resources"]
+ports[MAC('02:00:00:00:00:01')] = 7""",
+        )
+        (table,) = check(self.path)["resources"]
         self.assertEqual(table["action_bits"], 3)
         proc = cli("simulate", self.path, stdin=DATA.hex() + "\n")
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -80,12 +91,16 @@ ports[MAC('02:00:00:00:00:01')] = 7""")
 
     def test_vlan_constructor_and_unsafe_edits(self):
         from p4py import VLAN
+
         for bad in (-1, 4096, True):
             with self.assertRaises((TypeError, ValueError)):
                 VLAN(vid=bad)
-        self.program("""
+        self.program(
+            """
             if frame.vlan is not None: return drop()
             frame.insert_after(Ethernet, VLAN(vid=4096))
             return send(2)
-        """, prelude="from p4py import Ethernet, VLAN")
+        """,
+            prelude="from p4py import Ethernet, VLAN",
+        )
         self.rejected("E102")

@@ -22,3 +22,11 @@ For ipv4_router.py, synthesize a longest-prefix table with a flattened route rec
 Emit program.p4, source-map.json, resources.json, entries.json and report.json in a staging directory. Publish the set only after a successful pass. Sort unordered collections by stable source identity, preserve semantic ordering and avoid memory IDs, wall-clock timestamps or absolute host paths. Include schema versions. Keep tool logs separate. Compare clean builds with identical source, configuration and tool versions. Record user-supplied configuration digests without embedding secrets.
 
 Construction executes arbitrary Python. A subprocess separates state but provides no security boundary. Never compile unknown submissions with credentials or on a privileged runner. Expose a syntax-only check that never imports the program.
+
+## Reading a build directory
+
+Treat the directory as generated output. Each build produces `program.p4`, a mapping for every generated line, a versioned schema in `resources.json`, encoded initial entries in `entries.json` and a report. Verified builds also include `program.json`. Source-backed mappings use one-based Python spans. Generated infrastructure names the P4 symbol and line.
+
+The report includes a SHA-256 digest of the sorted JSON configuration. The `artifacts_sha256` object covers every other emitted file. The `build_sha256` value covers the UTF-8 report serialized with sorted keys, two-space indentation and a final newline, omitting that one field. These checks help detect edits before replacing a previous build. Use a fresh directory if you changed an artifact or have output from an older compiler. Keep a single writer per output directory.
+
+Review entries and program constants before sharing artifacts. The schema describes requested capacity and bit widths. Physical placement and memory use remain unknown.

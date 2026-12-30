@@ -1,14 +1,15 @@
 """Run the original Python function once for each well-formed frame."""
+
 from __future__ import annotations
 
-from contextlib import redirect_stdout
-from contextvars import ContextVar
 import inspect
 import json
-from pathlib import Path
 import runpy
 import sys
-from typing import Callable
+from collections.abc import Callable
+from contextlib import redirect_stdout
+from contextvars import ContextVar
+from pathlib import Path
 
 from .analyze import Analyzer
 from .control import populate
@@ -65,12 +66,20 @@ def stream(session: Session, ingress: int = 0):
         port = Port(ingress)
     except (ValueError, TypeError) as exc:
         raise Error("E502", str(exc), Span("<ingress>")) from None
-    for line_number, line in enumerate(sys.stdin, 1):
+    # Read one byte line at a time so a decoding error cannot swallow earlier
+    # complete frames in the same input buffer. StringIO is useful in tests.
+    source = getattr(sys.stdin, "buffer", sys.stdin)
+    for line_number, line in enumerate(source, 1):
         try:
+            if isinstance(line, bytes):
+                line = line.decode("ascii")
             data = bytes.fromhex(line)
         except ValueError:
-            raise Error("E502", "Expected one hex-encoded frame per line",
-                        Span("<stdin>", line_number, 1, line_number, len(line.rstrip()) + 1)) from None
+            raise Error(
+                "E502",
+                "Expected one hex-encoded frame per line",
+                Span("<stdin>", line_number, 1, line_number, len(line.rstrip()) + 1),
+            ) from None
         print(json.dumps(session.process(data, ingress=port).to_dict()), flush=True)
 
 

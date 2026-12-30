@@ -1,9 +1,10 @@
 """Ordinary Python control flow on a bounded compile-time input."""
-from enum import IntEnum
+
 import json
 
-from p4py import Error, Session, check, send
 from support import ProgramTest, cli
+
+from p4py import Error, Session, send
 
 POLICY = """from enum import IntEnum
 from p4py import run, drop, send
@@ -43,7 +44,7 @@ class SubsetTests(ProgramTest):
 
     def test_enum_match_with_range_and_dict(self):
         self.source(POLICY)
-        frames = [kind_frame(k) for k in (0x800, 0x86dd, 0x88b5)]
+        frames = [kind_frame(k) for k in (0x800, 0x86DD, 0x88B5)]
         self.assertEqual(self.outputs(frames), [1, 2, None])
 
     def test_sequence_continue_break_else_and_early_return(self):
@@ -56,7 +57,7 @@ class SubsetTests(ProgramTest):
                 return drop()
             return send(2)
         """)
-        frames = [kind_frame(k) for k in (0x800, 0x806, 0x86dd, 0x88b5)]
+        frames = [kind_frame(k) for k in (0x800, 0x806, 0x86DD, 0x88B5)]
         self.assertEqual(self.outputs(frames), [2, None, 2, None])
 
     def test_membership_and_boolean_value_expressions(self):
@@ -68,13 +69,17 @@ class SubsetTests(ProgramTest):
                 return send(port)
             return drop()
         """)
-        self.assertEqual(self.outputs([kind_frame(i) for i in range(9)]),
-                         [None, 1, None, 3, None, None, None, 3, None])
+        self.assertEqual(
+            self.outputs([kind_frame(i) for i in range(9)]),
+            [None, 1, None, 3, None, None, None, 3, None],
+        )
 
     def test_mutable_constant_collection_is_watched(self):
         entries = {0: 1}
+
         def handle(frame):
             return send(entries[0])
+
         session = Session(handle)
         self.assertEqual(session.process(bytes(60)).port, 1)
         entries[0] = 2
@@ -82,8 +87,12 @@ class SubsetTests(ProgramTest):
             session.process(bytes(60))
 
     def test_bounded_range_and_expansion_rejections(self):
-        for iterator, code in [("range(1000000)", "E301"), ("range(frame.ingress)", "E101"),
-                               ("range(0, 2, 0)", "E101"), ("iter((0,1))", "E101")]:
+        for iterator, code in [
+            ("range(1000000)", "E301"),
+            ("range(frame.ingress)", "E101"),
+            ("range(0, 2, 0)", "E101"),
+            ("iter((0,1))", "E101"),
+        ]:
             with self.subTest(iterator=iterator):
                 self.program(f"for i in {iterator}:\n    pass\nreturn drop()")
                 self.rejected(code)

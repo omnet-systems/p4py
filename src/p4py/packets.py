@@ -1,4 +1,5 @@
 """Python packet parser and serializer, independent of generated target code."""
+
 from __future__ import annotations
 
 from .headers import ARP, EXTENSIONS, LAYERS, TRANSPORTS, VLAN, Ethernet, Header, IPv4, IPv6
@@ -44,18 +45,30 @@ class Packet:
         if "arp" in layers and link == 0x0806:
             self.arp = arp = self._extract(ARP)
             if (arp.hardware_type, arp.protocol_type, arp.hardware_length, arp.protocol_length) != (
-                    1, 0x0800, 6, 4):
+                1,
+                0x0800,
+                6,
+                4,
+            ):
                 raise Malformed
         elif "ipv4" in layers and link == 0x0800:
             self.ipv4 = ip = self._extract(IPv4)
-            if (ip.version != 4 or ip.ihl != 5 or ip.flags & 1 or ip.fragment_offset != 0
-                    or not 20 <= ip.total_length <= available):
+            if (
+                ip.version != 4
+                or ip.ihl != 5
+                or ip.flags & 1
+                or ip.fragment_offset != 0
+                or not 20 <= ip.total_length <= available
+            ):
                 raise Malformed
             self._transport("ipv4", ip.protocol, ip.total_length - 20)
         elif "ipv6" in layers and link == 0x86DD:
             self.ipv6 = ip = self._extract(IPv6)
-            if (ip.version != 6 or ip.payload_length > available - 40
-                    or ip.next_header in EXTENSIONS):
+            if (
+                ip.version != 6
+                or ip.payload_length > available - 40
+                or ip.next_header in EXTENSIONS
+            ):
                 raise Malformed
             self._transport("ipv6", ip.next_header, ip.payload_length)
         for name, (ethertype, kind) in plan.protocols.items():
@@ -65,7 +78,7 @@ class Packet:
         end = self._offset + kind.size()
         if end > len(self._wire):
             raise Malformed
-        value = kind.parse(self._wire[self._offset:end])
+        value = kind.parse(self._wire[self._offset : end])
         self._offset = end
         self._headers.append(value)
         return value
@@ -113,7 +126,7 @@ class Packet:
             ip = self.ipv6
             pseudo = ip.src.packed + ip.dst.packed + length.to_bytes(4, "big") + b"\0\0\0\x06"
         # Exclude Ethernet padding even when those bytes are nonzero.
-        payload = self._wire[self._offset:self._offset + length - 20]
+        payload = self._wire[self._offset : self._offset + length - 20]
         object.__setattr__(self.tcp, "checksum", 0)
         checksum = internet_checksum(pseudo + bytes(self.tcp) + payload)
         object.__setattr__(self.tcp, "checksum", checksum)
@@ -125,4 +138,4 @@ class Packet:
             object.__setattr__(ip, "checksum", internet_checksum(bytes(ip)))
         if self.tcp is not None and (self.tcp._dirty or (ip and ip._dirty & {"src", "dst"})):
             self._tcp_checksum()
-        return b"".join(bytes(header) for header in self._headers) + self._wire[self._offset:]
+        return b"".join(bytes(header) for header in self._headers) + self._wire[self._offset :]

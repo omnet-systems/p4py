@@ -2,6 +2,8 @@
 
 Codex owns architecture, integration and verification. Begin with [M1](docs/roadmap.md). Read the [language contract](docs/language-specification.md), [compiler design](docs/compiler-architecture.md) and [tests](docs/testing.md). Preserve the guarded run call and ordinary Python control flow. No dedicated switch object or mandatory decorators.
 
+For changes after the first implementation, preserve all milestone gates. Run the [local and target checks](docs/verification.md) for the affected paths and keep the [compatibility matrix](docs/compatibility.md) accurate.
+
 ## First assignment
 
 1. Run `python3 tests/check_spec.py`. Read examples/forwarding.py and tests/vectors.json. Add failing tests for the first two rows, missing and repeated registration, invalid port, unsupported calls and fallthrough.

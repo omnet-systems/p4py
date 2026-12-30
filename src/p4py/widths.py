@@ -1,4 +1,5 @@
 """Explicit unsigned widths u1 through u128. Arithmetic widens to int, never truncates."""
+
 from typing import ClassVar
 
 

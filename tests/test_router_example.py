@@ -1,13 +1,14 @@
 """Contract and fixture tests for examples/ipv4_router.py."""
+
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
 from router_vectors import ROUTES, checksum, ipv4_frame, router_cases
-from support import example, EXAMPLES, cli
+from support import EXAMPLES, cli, example
 
 
 def _expected_dict(port: int | None, frame: bytes | None) -> dict:
@@ -73,7 +74,13 @@ class RouterExampleTests(unittest.TestCase):
             entries_path = Path(tmp) / "entries.json"
             entries_path.write_text(json.dumps(ROUTES), encoding="utf-8")
             stdin = "\n".join(frame.hex() for _, frame, _, _ in cases) + "\n"
-            proc = cli("simulate", "--entries", str(entries_path), str(EXAMPLES / "ipv4_router.py"), stdin=stdin)
+            proc = cli(
+                "simulate",
+                "--entries",
+                str(entries_path),
+                str(EXAMPLES / "ipv4_router.py"),
+                stdin=stdin,
+            )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         actual = [json.loads(line) for line in proc.stdout.splitlines()]
         expected = [_expected_dict(port, out) for _, _, port, out in cases]
@@ -83,7 +90,9 @@ class RouterExampleTests(unittest.TestCase):
         frame = ipv4_frame(dst="192.0.2.8", ttl=2)
         proc = cli("simulate", str(EXAMPLES / "ipv4_router.py"), stdin=frame.hex() + "\n")
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(json.loads(proc.stdout), {"decision": "drop", "port": None, "frame_hex": None})
+        self.assertEqual(
+            json.loads(proc.stdout), {"decision": "drop", "port": None, "frame_hex": None}
+        )
 
 
 if __name__ == "__main__":

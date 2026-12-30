@@ -1,8 +1,9 @@
 """Independent stdlib packet fixtures for the seven M4 example programs."""
+
 from __future__ import annotations
 
-from ipaddress import IPv4Address, IPv6Address
 import struct
+from ipaddress import IPv4Address, IPv6Address
 
 from router_vectors import checksum, ipv4_frame
 
@@ -34,7 +35,9 @@ def _eth_frame(ethertype: int, payload: bytes = b"", *, dst: bytes = _INPUT_DST)
 
 
 def _vlan_insert(frame: bytes, vid: int = 100) -> bytes:
-    return frame[:12] + _ETH_VLAN.to_bytes(2, "big") + (vid & 0x0FFF).to_bytes(2, "big") + frame[12:]
+    return (
+        frame[:12] + _ETH_VLAN.to_bytes(2, "big") + (vid & 0x0FFF).to_bytes(2, "big") + frame[12:]
+    )
 
 
 def _ipv6_frame(payload: bytes = b"ipv6ok") -> bytes:
@@ -60,7 +63,9 @@ def _udp_frame(
 ) -> bytes:
     length = 8 + len(payload)
     udp_zero = struct.pack("!HHHH", src_port, dst_port, length, 0) + payload
-    pseudo = struct.pack("!4s4sBBH", IPv4Address(src).packed, IPv4Address(dst).packed, 0, 17, length)
+    pseudo = struct.pack(
+        "!4s4sBBH", IPv4Address(src).packed, IPv4Address(dst).packed, 0, 17, length
+    )
     csum = checksum(pseudo + udp_zero) or 0xFFFF
     udp = struct.pack("!HHHH", src_port, dst_port, length, csum) + payload
     return ipv4_frame(src=src, dst=dst, ttl=64, proto=17, payload=udp)
@@ -140,8 +145,18 @@ def protocol_cases() -> dict[str, list[tuple[str, bytes, int | None, bytes | Non
 
     return {
         "vlan": [
-            ("untagged_custom_insert_vid_100", untagged_custom, 2, _vlan_insert(untagged_custom, vid=100)),
-            ("untagged_ipv4_insert_vid_100", untagged_ipv4, 2, _vlan_insert(untagged_ipv4, vid=100)),
+            (
+                "untagged_custom_insert_vid_100",
+                untagged_custom,
+                2,
+                _vlan_insert(untagged_custom, vid=100),
+            ),
+            (
+                "untagged_ipv4_insert_vid_100",
+                untagged_ipv4,
+                2,
+                _vlan_insert(untagged_ipv4, vid=100),
+            ),
             ("already_tagged_vid_200_drop", tagged_vid200, None, None),
             ("already_tagged_vid_100_drop", tagged_vid100, None, None),
         ],
@@ -179,9 +194,13 @@ def protocol_cases() -> dict[str, list[tuple[str, bytes, int | None, bytes | Non
             ),
             (
                 "nat_odd_payload_no_padding",
-                tcp_frame(src="192.0.2.4", dst="203.0.113.9", src_port=1003, payload=b"hello-nat-odd"),
+                tcp_frame(
+                    src="192.0.2.4", dst="203.0.113.9", src_port=1003, payload=b"hello-nat-odd"
+                ),
                 1,
-                tcp_frame(src="198.51.100.4", dst="203.0.113.9", src_port=1003, payload=b"hello-nat-odd"),
+                tcp_frame(
+                    src="198.51.100.4", dst="203.0.113.9", src_port=1003, payload=b"hello-nat-odd"
+                ),
             ),
             (
                 "nat_missing_entry_drop",

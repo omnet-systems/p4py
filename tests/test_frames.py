@@ -1,11 +1,11 @@
 """Frame-level simulation tests for examples/forwarding.py."""
 
 import json
-from pathlib import Path
 import random
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FORWARDING_REL = "examples/forwarding.py"
@@ -115,10 +115,7 @@ class ForwardingFrameTests(unittest.TestCase):
             frames.append(header + payload)
 
         stdin_text = "\n".join(frame.hex() for frame in frames) + "\n"
-        expected = [
-            {"decision": "send", "port": 1, "frame_hex": frame.hex()}
-            for frame in frames
-        ]
+        expected = [{"decision": "send", "port": 1, "frame_hex": frame.hex()} for frame in frames]
 
         for mode, command in EXECUTION_MODES:
             with self.subTest(mode=mode, seed=RANDOM_SEED):
@@ -131,7 +128,7 @@ class ForwardingFrameTests(unittest.TestCase):
                 self.assertEqual(result.stderr, "", msg=f"seed={RANDOM_SEED}")
                 records = _parse_json_lines(result.stdout)
                 self.assertEqual(len(records), len(expected), msg=f"seed={RANDOM_SEED}")
-                for index, (actual, want) in enumerate(zip(records, expected)):
+                for index, (actual, want) in enumerate(zip(records, expected, strict=True)):
                     self.assertEqual(
                         actual,
                         want,

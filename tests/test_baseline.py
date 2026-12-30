@@ -1,17 +1,20 @@
 """M1 contracts for the Python interface, validation, builds and CLI."""
+
 import json
 import os
+from contextlib import redirect_stderr
 from dataclasses import FrozenInstanceError
+from io import StringIO
 from unittest import TestCase
 from unittest.mock import patch
 
 from support import EXAMPLES, ProgramTest, cli
 
 
-
 class RuntimeTests(TestCase):
     def test_decision_is_immutable_and_port_zero_is_valid(self):
         from p4py import Decision, drop, send
+
         self.assertIsInstance(send(0), Decision)
         self.assertEqual(send(0).port, 0)
         self.assertIsNone(drop().port)
@@ -20,6 +23,7 @@ class RuntimeTests(TestCase):
 
     def test_ports_exclude_reserved_value_and_booleans(self):
         from p4py import Port, send
+
         self.assertEqual(int(Port(510)), 510)
         for value in (True, -1, 511, 512, 3.5, "1", None):
             with self.subTest(value=value), self.assertRaises((ValueError, TypeError)):
@@ -35,10 +39,14 @@ class RuntimeTests(TestCase):
 
         session = Session(by_port)
         data = bytes(range(60))
-        self.assertEqual(session.process(Frame(data, ingress=2)).to_dict(),
-                         {"decision": "drop", "port": None, "frame_hex": None})
-        self.assertEqual(session.process(data).to_dict(),
-                         {"decision": "send", "port": 0, "frame_hex": data.hex()})
+        self.assertEqual(
+            session.process(Frame(data, ingress=2)).to_dict(),
+            {"decision": "drop", "port": None, "frame_hex": None},
+        )
+        self.assertEqual(
+            session.process(data).to_dict(),
+            {"decision": "send", "port": 0, "frame_hex": data.hex()},
+        )
         with self.assertRaises((ValueError, TypeError)):
             session.process("abc")
 
@@ -46,10 +54,14 @@ class RuntimeTests(TestCase):
 class ValidationTests(ProgramTest):
     def test_one_final_guarded_registration(self):
         prefix = "from p4py import run, drop\ndef f(p): return drop()\n"
-        for tail in ("", "run(f)", "def setup(): run(f)\nsetup()",
-                     'if __name__ == "__main__":\n    run(f)\n    run(f)',
-                     'if __name__ == "__main__": run(f)\nx = 2',
-                     'async def g(p): return drop()\nif __name__ == "__main__": run(g)'):
+        for tail in (
+            "",
+            "run(f)",
+            "def setup(): run(f)\nsetup()",
+            'if __name__ == "__main__":\n    run(f)\n    run(f)',
+            'if __name__ == "__main__": run(f)\nx = 2',
+            'async def g(p): return drop()\nif __name__ == "__main__": run(g)',
+        ):
             with self.subTest(tail=tail):
                 self.source(prefix + tail)
                 self.rejected("E001")
@@ -61,9 +73,13 @@ class ValidationTests(ProgramTest):
                 self.rejected("E002")
 
     def test_unsupported_and_unsafe_dormant_branch(self):
-        for expr, code in [("eval('2')", "E101"), ("send(511)", "E102"),
-                           ("send(True)", "E102"), ("send(-1)", "E102"),
-                           ("send(1.0)", "E101")]:
+        for expr, code in [
+            ("eval('2')", "E101"),
+            ("send(511)", "E102"),
+            ("send(True)", "E102"),
+            ("send(-1)", "E102"),
+            ("send(1.0)", "E101"),
+        ]:
             with self.subTest(expr=expr):
                 self.program(f"if frame.ingress == 5:\n    return {expr}\nreturn drop()")
                 err = self.rejected(code)
@@ -86,15 +102,22 @@ class ValidationTests(ProgramTest):
 
     def test_capture_is_fresh_once_per_build_without_sample_calls(self):
         from p4py import build
+
         count = self.root / "runs"
-        self.program("return send(PORT)", prelude=f"""
+        self.program(
+            "return send(PORT)",
+            prelude=f"""
 from pathlib import Path
 marker = Path({str(count)!r})
 marker.write_text((marker.read_text() if marker.exists() else "") + "x")
 print("construction log")
 PORT = sum((2, 3))
-""", name="route_this")
-        build(self.path, self.out)
+""",
+            name="route_this",
+        )
+        with redirect_stderr(StringIO()) as log:
+            build(self.path, self.out)
+        self.assertIn("construction log", log.getvalue())
         self.assertEqual(count.read_text(), "x")
         self.assertIn("egress_spec = 5", (self.out / "program.p4").read_text())
         proc = cli("check", self.path)
@@ -121,6 +144,7 @@ PORT = sum((2, 3))
 class BuildTests(ProgramTest):
     def test_two_independent_builds_and_source_map(self):
         from p4py import build
+
         files = {"program.p4", "resources.json", "entries.json", "source-map.json", "report.json"}
         one, two = self.root / "a", self.root / "b"
         self.program("return send(17)", name="egress_policy")
@@ -142,6 +166,7 @@ class BuildTests(ProgramTest):
 
     def test_drop_program_can_build_and_failed_pass_does_not_replace_output(self):
         from p4py import Error, build
+
         self.program("return drop()", name="discard")
         build(self.path, self.out)
         previous = (self.out / "program.p4").read_text()
@@ -160,6 +185,7 @@ class BuildTests(ProgramTest):
 
     def test_target_rejection_is_mapped_to_the_return(self):
         from p4py import Error, build
+
         self.program("return send(3)")
         tool = self.root / "p4c-bm2-ss"
         tool.write_text("""#!/bin/sh
@@ -180,6 +206,7 @@ exit 1
 
     def test_output_directory_cannot_destroy_user_files(self):
         from p4py import Error, build
+
         self.program("return send(3)")
         self.out.mkdir()
         sentinel = self.out / "keep"

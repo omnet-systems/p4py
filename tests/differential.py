@@ -1,10 +1,11 @@
 """Independent stdlib seeded differential packet generator for M4 NAT."""
+
 from __future__ import annotations
 
-from collections.abc import Iterator
-from ipaddress import IPv4Address
 import random
 import struct
+from collections.abc import Iterator
+from ipaddress import IPv4Address
 
 from protocol_vectors import tcp_frame
 from router_vectors import checksum
@@ -23,8 +24,8 @@ def _rand_dst(rng: random.Random) -> str:
 
 
 def _corrupt_u16(buf: bytearray, offset: int, rng: random.Random) -> None:
-    value = int.from_bytes(buf[offset:offset + 2], "big")
-    buf[offset:offset + 2] = (value ^ rng.randint(1, 0xFFFF)).to_bytes(2, "big")
+    value = int.from_bytes(buf[offset : offset + 2], "big")
+    buf[offset : offset + 2] = (value ^ rng.randint(1, 0xFFFF)).to_bytes(2, "big")
 
 
 def _tcp_pseudo(buf: bytes | bytearray, tcp_len: int) -> bytes:

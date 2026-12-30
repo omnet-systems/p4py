@@ -1,8 +1,10 @@
 """Python API and CLI coverage for examples/ethernet_switch.py."""
+
 import json
 import unittest
 
-from support import example as load_example, EXAMPLES, ProgramTest, ROOT, cli
+from support import EXAMPLES, ROOT, ProgramTest, cli
+from support import example as load_example
 
 SWITCH_SOURCE = EXAMPLES / "ethernet_switch.py"
 SWITCH_VECTORS = json.loads((ROOT / "tests/vectors.json").read_text(encoding="utf-8"))[2:4]
@@ -61,6 +63,7 @@ class SwitchExampleTests(ProgramTest):
 
     def test_invalid_or_unknown_entries_rejected(self):
         from p4py import Error, Session
+
         example = load_example("ethernet_switch")
         for label, entries in BAD_ENTRIES:
             with self.subTest(case=label):
@@ -72,8 +75,15 @@ class SwitchExampleTests(ProgramTest):
         for index, row in enumerate(SWITCH_VECTORS, start=2):
             with self.subTest(vector=index):
                 entries = self.write_entries(f"entries-{index}.json", row["entries"])
-                proc = cli("simulate", str(SWITCH_SOURCE), "--entries", str(entries),
-                           "--ingress", str(row["ingress"]), stdin=row["frame_hex"] + "\n")
+                proc = cli(
+                    "simulate",
+                    str(SWITCH_SOURCE),
+                    "--entries",
+                    str(entries),
+                    "--ingress",
+                    str(row["ingress"]),
+                    stdin=row["frame_hex"] + "\n",
+                )
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 self.assertEqual(proc.stderr, "")
                 lines = proc.stdout.splitlines()
@@ -83,14 +93,25 @@ class SwitchExampleTests(ProgramTest):
     def test_cli_invalid_inputs_do_not_drop(self):
         frame_in = FRAME_HEX + "\n"
         cases = [
-            *((label, self.write_entries(f"{label}.json", payload), frame_in) for label, payload in BAD_ENTRIES),
+            *(
+                (label, self.write_entries(f"{label}.json", payload), frame_in)
+                for label, payload in BAD_ENTRIES
+            ),
             ("invalid_json", self.write_entries("bad.json", "{bad"), frame_in),
             ("missing_entries", self.root / "missing.json", frame_in),
             ("invalid_hex", self.write_entries("empty.json", {}), "not-hex\n"),
         ]
         for label, entries, stdin in cases:
             with self.subTest(case=label):
-                proc = cli("simulate", str(SWITCH_SOURCE), "--entries", str(entries), "--ingress", "0", stdin=stdin)
+                proc = cli(
+                    "simulate",
+                    str(SWITCH_SOURCE),
+                    "--entries",
+                    str(entries),
+                    "--ingress",
+                    "0",
+                    stdin=stdin,
+                )
                 self.assertIn(proc.returncode, (1, 2), proc.stderr)
                 self.assertEqual(proc.stdout, "")
                 self.assertEqual(json.loads(proc.stderr)["severity"], "error")

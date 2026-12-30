@@ -1,4 +1,5 @@
 """Portable values and the unicast port profile of simple_switch."""
+
 from dataclasses import dataclass
 from typing import Literal
 
@@ -55,5 +56,8 @@ class Result:
         return self.decision.port
 
     def to_dict(self) -> dict:
-        return {"decision": self.decision.decision, "port": self.port,
-                "frame_hex": self.frame.hex() if self.frame is not None else None}
+        return {
+            "decision": self.decision.decision,
+            "port": self.port,
+            "frame_hex": self.frame.hex() if self.frame is not None else None,
+        }

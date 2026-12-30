@@ -5,11 +5,10 @@ import textwrap
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-
 from p4py.diagnostics import Error, Span
 from p4py.source import check_registration, resolve
 
+ROOT = Path(__file__).resolve().parents[1]
 GUARD = 'if __name__ == "__main__":\n'
 
 
@@ -143,7 +142,8 @@ class ResolveTests(SourceCase):
                 self.fails("E101", resolve, self.load(text)["f"])
 
     def test_rejects_wraps(self):
-        env = self.load("""
+        env = self.load(
+            """
             def wrap(fn):
                 @wraps(fn)
                 def inner(p):
@@ -154,7 +154,9 @@ class ResolveTests(SourceCase):
             def plain(p):
                 return p
             plain.__wrapped__ = g
-        """, wraps=functools.wraps)
+        """,
+            wraps=functools.wraps,
+        )
         self.fails("E101", resolve, env["wrap"](env["g"]))
         self.fails("E101", resolve, env["plain"])
 
@@ -239,7 +241,9 @@ values = [run for run in (1, 2)]
             "earlier call": head + "run(cb)\n" + GUARD + "    run(cb)\n",
             "call in function": head + "def f(): run(cb)\n" + GUARD + "    run(cb)\n",
             "call in callee import": head
-            + "def f():\n    from p4py import run as r\n    r(cb)\n" + GUARD + "    run(cb)\n",
+            + "def f():\n    from p4py import run as r\n    r(cb)\n"
+            + GUARD
+            + "    run(cb)\n",
             "alias": head + "go = run\n" + GUARD + "    run(cb)\n",
             "nested in guard": head + GUARD + "    if True:\n        run(cb)\n",
             "nested call": head + GUARD + "    print(run(cb))\n",
@@ -276,8 +280,7 @@ values = [run for run in (1, 2)]
         self.rejects(f"import p4py\np4py.run = print\n{GUARD}    p4py.run(cb)\n")
 
     def test_duplicate_span(self):
-        error = self.rejects(
-            f"from p4py import run\ndef é(p): pass\nrun(é)\n{GUARD}    run(é)\n")
+        error = self.rejects(f"from p4py import run\ndef é(p): pass\nrun(é)\n{GUARD}    run(é)\n")
         self.assertEqual((error.span.line, error.span.column), (3, 1))
 
     def test_bad_source(self):

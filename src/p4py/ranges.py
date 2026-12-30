@@ -1,4 +1,5 @@
 """Interval calculations for mathematical integer expressions."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -50,6 +51,7 @@ def refine(bounds: Interval, op: str, other: Interval) -> Interval | None:
 @dataclass
 class Facts:
     """Immutable expressions can be used as keys even across aliased locals."""
+
     ranges: dict[Expr, Interval] = field(default_factory=dict)
     truth: dict[Expr, bool] = field(default_factory=dict)
 

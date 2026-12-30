@@ -1,6 +1,7 @@
 """Wire fixtures for the fixed-header profile. No runtime or compiler imports."""
-from ipaddress import IPv6Address
+
 import struct
+from ipaddress import IPv6Address
 
 from router_vectors import ipv4_frame
 
@@ -53,8 +54,15 @@ if __name__ == "__main__":
 
 def v6(next_header, data, *, length=None, version=6):
     size = len(data) if length is None else length
-    header = struct.pack("!IHBB16s16s", version << 28, size, next_header, 32,
-                         IPv6Address("2001:db8::1").packed, IPv6Address("2001:db8::ff").packed)
+    header = struct.pack(
+        "!IHBB16s16s",
+        version << 28,
+        size,
+        next_header,
+        32,
+        IPv6Address("2001:db8::1").packed,
+        IPv6Address("2001:db8::ff").packed,
+    )
     return (ETHERNET + b"\x86\xdd" + header + data).ljust(60, b"\xab")
 
 

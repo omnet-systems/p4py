@@ -1,24 +1,31 @@
 """Validate both sides of packet-dependent branches and helper specializations."""
+
 import json
 
-from p4py import build, check
 from support import EXAMPLES, ProgramTest, cli
+
+from p4py import build, check
 
 
 class IPv4AnalysisTests(ProgramTest):
     def test_ipv4_router_profile_and_record_order(self):
-        entries = {"routes": {"192.0.2.0/24": {
-            "next_hop": "02:00:00:00:00:02", "src": "02:00:00:00:00:01", "port": 2,
-        }}}
+        entries = {
+            "routes": {
+                "192.0.2.0/24": {
+                    "next_hop": "02:00:00:00:00:02",
+                    "src": "02:00:00:00:00:01",
+                    "port": 2,
+                }
+            }
+        }
         report = build(EXAMPLES / "ipv4_router.py", self.out, entries=entries)
         self.assertEqual(report["parser"]["max_bytes"], 34)
         self.assertIn(["ethernet", "ipv4"], report["parser"]["paths"])
         self.assertEqual(report["checksums"], {"verify": [], "update": ["ipv4"]})
-        table, = report["resources"]
-        self.assertEqual((table["kind"], table["key_bits"], table["action_bits"]),
-                         ("lpm", 32, 105))
+        (table,) = report["resources"]
+        self.assertEqual((table["kind"], table["key_bits"], table["action_bits"]), ("lpm", 32, 105))
         self.assertEqual([p["name"] for p in table["parameters"]], ["port", "src", "next_hop"])
-        row, = json.loads((self.out / "entries.json").read_text())["entries"]
+        (row,) = json.loads((self.out / "entries.json").read_text())["entries"]
         self.assertEqual(row["key"], "0xc0000200/24")
         self.assertEqual(row["parameters"], [2, 0x020000000001, 0x020000000002])
 
@@ -36,8 +43,11 @@ class IPv4AnalysisTests(ProgramTest):
                 self.assertIn("None", err.hint)
 
     def test_unsafe_arithmetic_reports_both_intervals(self):
-        for operation, inferred in [("+= 1", "[1, 256]"), ("-= 1", "[-1, 254]"),
-                                    ("= 256", "[256, 256]")]:
+        for operation, inferred in [
+            ("+= 1", "[1, 256]"),
+            ("-= 1", "[-1, 254]"),
+            ("= 256", "[256, 256]"),
+        ]:
             with self.subTest(operation=operation):
                 self.program(f"""
                     ip = frame.ipv4
@@ -76,42 +86,54 @@ def forward(pkt, layer, port):
     layer.ttl -= 2
     return send(port)
 """)
-        self.program("""
+        self.program(
+            """
             ip = frame.ipv4
             if ip is None: return drop()
             return forward(frame, ip, PORT)
-        """, prelude="from actions import forward\nPORT = 2")
+        """,
+            prelude="from actions import forward\nPORT = 2",
+        )
         build(self.path, self.out)
         spans = json.loads((self.out / "source-map.json").read_text())["mappings"]
         self.assertIn("actions.py", {s["source"]["file"] for s in spans})
         self.assertIn("policy.py", {s["source"]["file"] for s in spans})
 
     def test_helper_with_branch_returns_a_scalar(self):
-        self.program("port = choose(frame)\nreturn send(port)", prelude="""
+        self.program(
+            "port = choose(frame)\nreturn send(port)",
+            prelude="""
 def choose(p):
     if p.ingress == 0:
         return 2
     return 1
-""")
+""",
+        )
         self.assertEqual(check(self.path)["parser"]["max_bytes"], 14)
 
     def test_cycle_fails_with_call_chain(self):
-        self.program("return first(frame)", prelude="""
+        self.program(
+            "return first(frame)",
+            prelude="""
 def first(p): return second(p)
 def second(p): return first(p)
-""")
+""",
+        )
         err = self.rejected("E101")
         self.assertIn("handle -> first -> second -> first", err.message)
 
     def test_hidden_method_mutation_is_not_compiled(self):
-        self.program("return policy.choose(frame)", prelude="""
+        self.program(
+            "return policy.choose(frame)",
+            prelude="""
 class Policy:
     value = 1
     def choose(self, pkt):
         self.value += 1
         return send(self.value)
 policy = Policy()
-""")
+""",
+        )
         err = self.rejected("E101")
         self.assertIn("choose", err.message)
 
@@ -132,11 +154,20 @@ policy = Policy()
 
     def test_bad_entries_are_rejected_before_simulation(self):
         from p4py import Error
-        for row in ({"port": 511, "src": "00:00:00:00:00:00", "next_hop": "02:00:00:00:00:01"},
-                    {"port": 1}, {"port": 2, "src": "bad", "next_hop": "bad"}, None):
+
+        for row in (
+            {"port": 511, "src": "00:00:00:00:00:00", "next_hop": "02:00:00:00:00:01"},
+            {"port": 1},
+            {"port": 2, "src": "bad", "next_hop": "bad"},
+            None,
+        ):
             with self.subTest(row=row):
                 with self.assertRaises(Error) as err:
-                    build(EXAMPLES / "ipv4_router.py", self.out, entries={"routes": {"0.0.0.0/0": row}})
+                    build(
+                        EXAMPLES / "ipv4_router.py",
+                        self.out,
+                        entries={"routes": {"0.0.0.0/0": row}},
+                    )
                 self.assertEqual(err.exception.code, "E102")
                 self.assertFalse(self.out.exists())
 
@@ -154,8 +185,10 @@ policy = Policy()
         from p4py import Error, Session, send
 
         port = 1
+
         def choose(packet):
             return send(port)
+
         session = Session(choose)
         port = 2
         with self.assertRaises(Error) as caught:
@@ -167,6 +200,7 @@ policy = Policy()
 
         class Policy:
             port = 1
+
             def handle(self, packet):
                 return send(self.port)
 

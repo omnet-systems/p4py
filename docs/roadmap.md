@@ -37,3 +37,10 @@ Complete the smallest end-to-end path before generalizing. A missing backend is 
   stacked tags, counters before drops and ARP, IPv6, UDP and both ICMP families.
   Separate programs exercise custom headers, saved values across VLAN edits,
   unsigned comparisons and resource aliases across modules.
+- **M5** validated the 0.1.0rc1 wheel in isolated environments on CPython
+  3.11.14, 3.12.12, 3.13.11 and 3.14.4. The release checks cover the
+  [tutorial](tutorial.md), all ten programs, diagnostics, reproducibility
+  and captured switch output. The [compatibility matrix](compatibility.md)
+  records supported features and limits. The [verification guide](verification.md)
+  describes the checks and how to reproduce the 51-case example archive.
+  The attached release report records per-interpreter counts and hashes.

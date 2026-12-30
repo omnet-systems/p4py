@@ -3,21 +3,35 @@
 Expressions yield (path, value) pairs. Inlining a helper with early returns can
 split the caller's path. Python objects never execute during packet analysis.
 """
+
 from __future__ import annotations
 
 import ast
-from dataclasses import dataclass, field, replace
-from enum import IntEnum
 import inspect
 import re
+from dataclasses import dataclass, field, replace
+from enum import IntEnum
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
 from types import FunctionType, MethodType, ModuleType
 from typing import NoReturn
 
 from .control import describe
-from .diagnostics import Error, Span
-from .headers import Ethernet, LAYERS, VLAN
-from .ir import checksum_updates, Branch, Count, Expr, Finish, Interval, Lookup, Operation, Plan, Save, TagEdit
+from .diagnostics import Error
+from .headers import LAYERS, VLAN, Ethernet
+from .ir import (
+    Branch,
+    Count,
+    Expr,
+    ExpressionLimit,
+    Finish,
+    Interval,
+    Lookup,
+    Operation,
+    Plan,
+    Save,
+    TagEdit,
+    checksum_updates,
+)
 from .protocols import protocols
 from .ranges import NUMERIC, PORTS, SCALARS, Facts, literal, predicate, unsigned
 from .resources import Counter, Map, PrefixMap, record_fields
@@ -31,8 +45,14 @@ _BREAK = object()
 _CONTINUE = object()
 _UNROLL = 64
 _MISSING = object()
-_COMPARISONS = {ast.Eq: "==", ast.NotEq: "!=", ast.Lt: "<", ast.LtE: "<=",
-                ast.Gt: ">", ast.GtE: ">="}
+_COMPARISONS = {
+    ast.Eq: "==",
+    ast.NotEq: "!=",
+    ast.Lt: "<",
+    ast.LtE: "<=",
+    ast.Gt: ">",
+    ast.GtE: ">=",
+}
 
 
 @dataclass(frozen=True)
@@ -81,8 +101,9 @@ class Path:
     tag_edit: TagEdit | None = None
 
     def fork(self, ops: list[Operation]) -> Path:
-        return replace(self, ops=ops, names=self.names.copy(), facts=self.facts.copy(),
-                       edits=self.edits.copy())
+        return replace(
+            self, ops=ops, names=self.names.copy(), facts=self.facts.copy(), edits=self.edits.copy()
+        )
 
 
 Outcomes = list[tuple[Path, object]]
@@ -96,6 +117,13 @@ class Analyzer:
         self.bindings = {}
         self.captures = {}
         self.budget = 4096
+        self.capture_code(source)
+
+    def capture_code(self, source):
+        fn = source.fn
+        self.captures[fn, None] = Binding(
+            source.node.name, source.span(source.node), fn.__code__, lambda: fn.__code__
+        )
 
     def fail(self, node: ast.AST, message: str, code="E101", hint="") -> NoReturn:
         chain = " -> ".join(src.node.name for src in self.stack)
@@ -114,11 +142,15 @@ class Analyzer:
             args.insert(0, self.source.receiver)
         if len(params) != len(args):
             self.fail(func, "Callback must accept exactly one packet", "E001")
-        path = Path(self.plan.operations, {p.arg: arg for p, arg in zip(params, args)})
+        path = Path(self.plan.operations, {p.arg: arg for p, arg in zip(params, args, strict=True)})
         for end in self.block(func.body, [path]):
             if not isinstance(end.result, Finish):
-                self.fail(func, "Callback can fall through without a decision", "E002",
-                          "Return send(port) or drop() on every path.")
+                self.fail(
+                    func,
+                    "Callback can fall through without a decision",
+                    "E002",
+                    "Return send(port) or drop() on every path.",
+                )
             edits = ()
             if end.result.port is not None:
                 edits = tuple((layer, name, expr) for (layer, name), expr in end.edits.items())
@@ -132,7 +164,10 @@ class Analyzer:
             next_paths = []
             for path in paths:
                 if path.result is _PENDING:
-                    next_paths.extend(self.statement(statement, path))
+                    try:
+                        next_paths.extend(self.statement(statement, path))
+                    except ExpressionLimit as exc:
+                        self.fail(statement, str(exc), "E301")
                 else:
                     next_paths.append(path)
             paths = next_paths
@@ -161,12 +196,16 @@ class Analyzer:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             outcomes = self.evaluate(node.value, path)
             for target in targets:
-                outcomes = [(assigned, value) for p, value in outcomes
-                            for assigned in self.assign(target, value, p)]
+                outcomes = [
+                    (assigned, value)
+                    for p, value in outcomes
+                    for assigned in self.assign(target, value, p)
+                ]
             return [end for end, _ in outcomes]
         if isinstance(node, ast.AugAssign):
-            if isinstance(node.target, ast.Attribute) and any(isinstance(n, ast.Call)
-                                                              for n in ast.walk(node.target)):
+            if isinstance(node.target, ast.Attribute) and any(
+                isinstance(n, ast.Call) for n in ast.walk(node.target)
+            ):
                 self.fail(node.target, "Bind the header to a local before augmented assignment")
             paths = []
             for first, old in self.evaluate(node.target, path):
@@ -177,8 +216,11 @@ class Analyzer:
         if isinstance(node, ast.Pass):
             return [path]
         if isinstance(node, ast.Expr):
-            if (isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
-                    and node is self.source.node.body[0]):
+            if (
+                isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str)
+                and node is self.source.node.body[0]
+            ):
                 return [path]
             if isinstance(node.value, ast.Call):
                 outcomes = self.evaluate(node.value, path)
@@ -225,7 +267,9 @@ class Analyzer:
 
     def constant(self, value, node=None):
         if type(value) is IPv6Address and value.scope_id is not None:
-            self.fail(node or self.source.node, "IPv6 scope IDs have no wire representation", "E102")
+            self.fail(
+                node or self.source.node, "IPv6 scope IDs have no wire representation", "E102"
+            )
         if isinstance(value, IntEnum):
             return literal(int.__index__(value))
         return literal(value) if type(value) in SCALARS else value
@@ -249,12 +293,18 @@ class Analyzer:
             subject = self.required(subject, node.subject, start)
             if not isinstance(subject, Expr):
                 self.fail(node.subject, "Expected a scalar match subject")
+            if subject.kind in NUMERIC:
+                self.unsigned_operand(subject, node.subject, start)
             unmatched = [start]
             for case in node.cases:
                 pattern = case.pattern
                 if case.guard:
                     self.fail(case.guard, "Match guards are unsupported")
-                if isinstance(pattern, ast.MatchAs) and not pattern.name and pattern.pattern is None:
+                if (
+                    isinstance(pattern, ast.MatchAs)
+                    and not pattern.name
+                    and pattern.pattern is None
+                ):
                     results.extend(self.block(case.body, unmatched))
                     unmatched = []
                     break
@@ -292,14 +342,22 @@ class Analyzer:
         spec = self.plan.layouts[layer].layout.get(name)
         if not spec or not spec.writable:
             self.fail(node, f"Cannot edit {layer}.{name} on this target", "E301")
-        if (layer == "ipv4" and name in ("src", "dst")
-                and not path.facts.truth.get(predicate("valid", "tcp"))):
-            self.fail(node, "An IPv4 address edit needs a proven TCP header for checksum repair",
-                      "E301", "Return early if packet.tcp is None.")
+        if (
+            layer == "ipv4"
+            and name in ("src", "dst")
+            and not path.facts.truth.get(predicate("valid", "tcp"))
+        ):
+            self.fail(
+                node,
+                "An IPv4 address edit needs a proven TCP header for checksum repair",
+                "E301",
+                "Return early if packet.tcp is None.",
+            )
         value = self.required(value, node, path)
         expected = unsigned(spec.bits)
-        if not isinstance(value, Expr) or (value.kind is not spec.kind
-                                          and not (spec.kind is int and value.kind in NUMERIC)):
+        if not isinstance(value, Expr) or (
+            value.kind is not spec.kind and not (spec.kind is int and value.kind in NUMERIC)
+        ):
             self.fail(node, f"Expected {spec.kind.__name__} for {layer}.{name}", "E102")
         inferred = path.facts.bounds(value)
         if not inferred.within(expected):
@@ -377,8 +435,12 @@ class Analyzer:
     def required(self, value, node: ast.AST, path: Path):
         ref = value.value if isinstance(value, OptionalValue) else value
         if isinstance(ref, (View, Stack)) and ref.generation != path.generation:
-            self.fail(node, "Header alias used after a structural edit", "E201",
-                      "Read the layer from the packet again.")
+            self.fail(
+                node,
+                "Header alias used after a structural edit",
+                "E201",
+                "Read the layer from the packet again.",
+            )
         if not isinstance(value, OptionalValue):
             return value
         if value.condition != literal(True) and not path.facts.truth.get(value.condition):
@@ -398,7 +460,11 @@ class Analyzer:
             if bound is resource:
                 return name
         name = next((n for src in self.stack for n, v in src.env.items() if v is resource), None)
-        if name is None or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", name) or name in self.bindings:
+        if (
+            name is None
+            or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", name)
+            or name in self.bindings
+        ):
             self.fail(node, "Expected an unambiguous module binding for the resource", "E301")
         self.bindings[name] = resource
         return name
@@ -411,17 +477,23 @@ class Analyzer:
         path.applied |= {name}
         table = self.plan.tables.setdefault(name, describe(name, resource, span))
         key = self.required(key, node, path)
-        numeric = (isinstance(key, Expr) and key.kind in NUMERIC and table.key.kind in NUMERIC
-                   and path.facts.bounds(key).within(PORTS if table.key.kind is Port
-                                                     else unsigned(table.key.bits)))
+        numeric = (
+            isinstance(key, Expr)
+            and key.kind in NUMERIC
+            and table.key.kind in NUMERIC
+            and path.facts.bounds(key).within(
+                PORTS if table.key.kind is Port else unsigned(table.key.bits)
+            )
+        )
         if not isinstance(key, Expr) or (not numeric and key.kind is not table.key.kind):
             self.fail(node, f"Expected a {table.key.kind.__name__} map key", "E102")
         path.ops.append(Lookup(span, table, key))
         parameters = {}
         for param in table.parameters:
             bounds = PORTS if param.kind is Port else unsigned(param.bits)
-            parameters[param.name] = Expr("parameter", (table.symbol, param.name),
-                                          param.kind, bounds, param.bits)
+            parameters[param.name] = Expr(
+                "parameter", (table.symbol, param.name), param.kind, bounds, param.bits
+            )
         if record_fields(resource.value_type):
             value = Record(resource.value_type, parameters)
         else:
@@ -446,7 +518,11 @@ class Analyzer:
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
             results = []
             for end, operand in self.evaluate(node.operand, path):
-                if not isinstance(operand, Expr) or operand.op != "constant" or operand.kind is not int:
+                if (
+                    not isinstance(operand, Expr)
+                    or operand.op != "constant"
+                    or operand.kind is not int
+                ):
                     self.fail(node, "Unary minus requires an integer constant")
                 results.append((end, literal(-operand.args[0])))
             return results
@@ -456,19 +532,30 @@ class Analyzer:
             self.check_length(node.elts, node)
             items = [(path, ())]
             for element in node.elts:
-                items = [(p, values + (v,)) for end, values in items
-                         for p, v in self.evaluate(element, end)]
+                items = [
+                    (p, values + (v,))
+                    for end, values in items
+                    for p, v in self.evaluate(element, end)
+                ]
             return items
         if isinstance(node, ast.Attribute):
-            return [(p, self.attribute(node, self.required(obj, node, p), p))
-                    for p, obj in self.evaluate(node.value, path)]
+            return [
+                (p, self.attribute(node, self.required(obj, node, p), p))
+                for p, obj in self.evaluate(node.value, path)
+            ]
         if isinstance(node, ast.Subscript):
             results = []
             for end, obj in self.evaluate(node.value, path):
                 if type(obj) in (tuple, dict):
                     for p, key in self.evaluate(node.slice, end):
-                        if not isinstance(key, Expr) or key.op != "constant" or key.kind not in NUMERIC:
-                            self.fail(node, "A compile-time collection needs a constant integer index")
+                        if (
+                            not isinstance(key, Expr)
+                            or key.op != "constant"
+                            or key.kind not in NUMERIC
+                        ):
+                            self.fail(
+                                node, "A compile-time collection needs a constant integer index"
+                            )
                         index = key.args[0]
                         try:
                             value = obj[index]
@@ -476,14 +563,20 @@ class Analyzer:
                             self.fail(node, f"Missing compile-time item {index}", "E102")
                         if type(obj) is dict:
                             self.captures[id(obj), index] = Binding(
-                                f"item {index}", self.source.span(node), value,
-                                lambda d=obj, k=index: d.get(k, _MISSING))
+                                f"item {index}",
+                                self.source.span(node),
+                                value,
+                                lambda d=obj, k=index: d.get(k, _MISSING),
+                            )
                         results.append((p, self.constant(value, node)))
                     continue
                 if not isinstance(self.required(obj, node, end), Stack):
                     self.fail(node, "Expected a bounded header stack")
-                if (not isinstance(node.slice, ast.Constant) or type(node.slice.value) is not int
-                        or node.slice.value not in (0, 1)):
+                if (
+                    not isinstance(node.slice, ast.Constant)
+                    or type(node.slice.value) is not int
+                    or node.slice.value not in (0, 1)
+                ):
                     self.fail(node, "VLAN stack index must be 0 or 1", "E301")
                 name = ("vlan", "vlan2")[node.slice.value]
                 results.append((end, self.layer(name, end)))
@@ -491,7 +584,7 @@ class Analyzer:
         if isinstance(node, ast.Compare):
             operands = self.evaluate(node.left, path)
             results = []
-            for i, (operator, other) in enumerate(zip(node.ops, node.comparators)):
+            for i, (operator, other) in enumerate(zip(node.ops, node.comparators, strict=True)):
                 following = []
                 for p, left in operands:
                     for end, right in self.evaluate(other, p):
@@ -505,9 +598,11 @@ class Analyzer:
                 operands = following
             return results
         if isinstance(node, ast.BinOp):
-            return [(end, self.binary(node, left, right, end))
-                    for first, left in self.evaluate(node.left, path)
-                    for end, right in self.evaluate(node.right, first)]
+            return [
+                (end, self.binary(node, left, right, end))
+                for first, left in self.evaluate(node.left, path)
+                for end, right in self.evaluate(node.right, first)
+            ]
         if isinstance(node, ast.Call):
             results = []
             for current, target in self.evaluate(node.func, path):
@@ -518,8 +613,11 @@ class Analyzer:
                     self.fail(node, "Expected positional arguments")
                 args = [(current, [])]
                 for arg in node.args:
-                    args = [(end, [*values, value]) for p, values in args
-                            for end, value in self.evaluate(arg, p)]
+                    args = [
+                        (end, [*values, value])
+                        for p, values in args
+                        for end, value in self.evaluate(arg, p)
+                    ]
                 for end, values in args:
                     results.extend(self.call(node, target, values, end))
             return results
@@ -528,15 +626,20 @@ class Analyzer:
             return [(p, literal(True)) for p in yes] + [(p, literal(False)) for p in no]
         if isinstance(node, ast.IfExp):
             yes, no = self.split(node.test, path)
-            return ([pair for p in yes for pair in self.evaluate(node.body, p)] +
-                    [pair for p in no for pair in self.evaluate(node.orelse, p)])
+            return [pair for p in yes for pair in self.evaluate(node.body, p)] + [
+                pair for p in no for pair in self.evaluate(node.orelse, p)
+            ]
         self.fail(node, f"Unsupported expression {type(node).__name__}")
 
     def unsigned_operand(self, value, node, path):
         bounds = path.facts.bounds(value)
         if value.op != "constant" and bounds.low < 0:
-            self.fail(node, f"Expected an unsigned expression, inferred {bounds}", "E102",
-                      "Guard the operands before subtracting.")
+            self.fail(
+                node,
+                f"Expected an unsigned expression, inferred {bounds}",
+                "E102",
+                "Guard the operands before subtracting.",
+            )
 
     def compare(self, node, operator, left, right, path):
         if isinstance(operator, (ast.Is, ast.IsNot)) and (left is None or right is None):
@@ -550,10 +653,13 @@ class Analyzer:
             self.check_length(right, node)
             options = tuple(self.constant(v) for v in right)
             if not isinstance(left, Expr) or not all(
-                    isinstance(v, Expr) and v.op == "constant"
-                    and (v.kind is left.kind or (v.kind in NUMERIC and left.kind in NUMERIC))
-                    for v in options):
+                isinstance(v, Expr)
+                and v.op == "constant"
+                and (v.kind is left.kind or (v.kind in NUMERIC and left.kind in NUMERIC))
+                for v in options
+            ):
                 self.fail(node, "Expected a tuple of compatible constants", "E102")
+            self.unsigned_operand(left, node.left, path)
             bounds = path.facts.bounds(left)
             options = tuple(v for v in options if v.bounds.within(bounds))
             if not options:
@@ -636,8 +742,10 @@ class Analyzer:
                 return self.layer(name, path)
             binding = protocols(self.source.env).get(name)
             if binding:
-                if (self.plan.protocols.get(name, binding) != binding
-                        or self.plan.ethertypes.get(binding[0], name) != name):
+                if (
+                    self.plan.protocols.get(name, binding) != binding
+                    or self.plan.ethertypes.get(binding[0], name) != name
+                ):
                     self.fail(node, "Ambiguous custom protocol binding", "E301")
                 self.plan.protocols[name] = binding
                 return self.layer(name, path)
@@ -662,14 +770,19 @@ class Analyzer:
                     if name != "ethertype":
                         return fields[("priority", "dei", "vid").index(name)]
                     layer = "ethernet"
-            return path.edits.get((layer, name),
-                                  Expr("field", (layer, name), spec.kind, unsigned(spec.bits), spec.bits))
+            return path.edits.get(
+                (layer, name),
+                Expr("field", (layer, name), spec.kind, unsigned(spec.bits), spec.bits),
+            )
         if isinstance(receiver, (Map, Counter)):
             if isinstance(receiver, Counter) and name != "count":
                 self.fail(node, "Counter reads are management operations")
             method = Counter.count if isinstance(receiver, Counter) else Map.get
-            if (type(receiver) not in (Map, PrefixMap, Counter) or name != method.__name__
-                    or inspect.getattr_static(receiver, name, None) is not method):
+            if (
+                type(receiver) not in (Map, PrefixMap, Counter)
+                or name != method.__name__
+                or inspect.getattr_static(receiver, name, None) is not method
+            ):
                 self.fail(node, f"Unsupported resource method {name}")
             self.capture_attribute(node, receiver, method)
             return Method(receiver, method)
@@ -689,7 +802,10 @@ class Analyzer:
                 self.fail(node, "Dynamic attribute resolution is unsupported")
             base = kind if isinstance(receiver, Record) else receiver
             value = inspect.getattr_static(base, name, _MISSING)
-            if isinstance(value, FunctionType) and inspect.getattr_static(kind, name, None) is value:
+            if (
+                isinstance(value, FunctionType)
+                and inspect.getattr_static(kind, name, None) is value
+            ):
                 self.capture_attribute(node, base, value)
                 return Method(receiver, value)
             if hasattr(type(value), "__get__"):
@@ -708,7 +824,9 @@ class Analyzer:
     def count(self, node, counter, index, path):
         name = self.resource_name(node, counter)
         if counter.size > 2**31 - 1 or counter._counts:
-            self.fail(node, "Target counters require a supported size and zero initialization", "E301")
+            self.fail(
+                node, "Target counters require a supported size and zero initialization", "E301"
+            )
         self.plan.counters.setdefault(name, (counter.size, self.source.span(node)))
         index = self.required(index, node, path)
         bounds = path.facts.bounds(index) if isinstance(index, Expr) else type(index).__name__
@@ -729,8 +847,11 @@ class Analyzer:
             for current, fields in outcomes:
                 for end, value in self.evaluate(kw.value, current):
                     expected = unsigned(VLAN.layout[kw.arg].bits)
-                    if (not isinstance(value, Expr) or value.kind is not int
-                            or not end.facts.bounds(value).within(expected)):
+                    if (
+                        not isinstance(value, Expr)
+                        or value.kind is not int
+                        or not end.facts.bounds(value).within(expected)
+                    ):
                         self.fail(kw, f"Expected VLAN {kw.arg} in {expected}", "E102")
                     following.append((end, {**fields, kw.arg: value}))
             outcomes = following
@@ -740,10 +861,19 @@ class Analyzer:
         present = predicate("valid", "vlan")
         if path.generation:
             self.fail(node, "Only one structural edit per path is supported", "E301")
-        if method == "insert_after" and len(args) == 2 and args[0] is Ethernet and isinstance(args[1], Tag):
+        if (
+            method == "insert_after"
+            and len(args) == 2
+            and args[0] is Ethernet
+            and isinstance(args[1], Tag)
+        ):
             if path.facts.truth.get(present) is not False:
-                self.fail(node, "VLAN insertion requires an untagged frame", "E201",
-                          "Return early if packet.vlan is not None.")
+                self.fail(
+                    node,
+                    "VLAN insertion requires an untagged frame",
+                    "E201",
+                    "Return early if packet.vlan is not None.",
+                )
             fields = args[1].fields
         elif method == "remove" and len(args) == 1:
             tag = self.required(args[0], node, path)
@@ -760,7 +890,9 @@ class Analyzer:
     def call(self, node, target, args, path) -> Outcomes:
         span = self.source.span(node)
         if target is range:
-            if not all(isinstance(v, Expr) and v.op == "constant" and v.kind in NUMERIC for v in args):
+            if not all(
+                isinstance(v, Expr) and v.op == "constant" and v.kind in NUMERIC for v in args
+            ):
                 self.fail(node, "range requires compile-time integer arguments")
             try:
                 values = range(*(v.args[0] for v in args))
@@ -773,7 +905,11 @@ class Analyzer:
             bits = 9 if target is Port else target.bits
             expected = PORTS if target is Port else unsigned(bits)
             bounds = path.facts.bounds(value) if isinstance(value, Expr) else type(value).__name__
-            if (not isinstance(value, Expr) or value.kind not in NUMERIC or not bounds.within(expected)):
+            if (
+                not isinstance(value, Expr)
+                or value.kind not in NUMERIC
+                or not bounds.within(expected)
+            ):
                 self.fail(node, f"Expected {target.__name__} {expected}, inferred {bounds}", "E102")
             return [(path, Expr("cast", (value,), target, bounds, bits))]
         if target is drop and not args:
@@ -781,7 +917,7 @@ class Analyzer:
         if target is send and len(args) == 1:
             port = self.required(args[0], node, path)
             inferred = path.facts.bounds(port) if isinstance(port, Expr) else type(port).__name__
-            if (not isinstance(port, Expr) or port.kind not in NUMERIC or not inferred.within(PORTS)):
+            if not isinstance(port, Expr) or port.kind not in NUMERIC or not inferred.within(PORTS):
                 self.fail(node, f"Expected integer port {PORTS}, inferred {inferred}", "E102")
             return [(path, Finish(span, port))]
         if isinstance(target, Method):
@@ -801,8 +937,11 @@ class Analyzer:
             helper = resolve(target)
         except Error as exc:
             self.fail(node, exc.message)
-        if any((src.file, src.node.name, src.node.lineno) ==
-               (helper.file, helper.node.name, helper.node.lineno) for src in self.stack):
+        if any(
+            (src.file, src.node.name, src.node.lineno)
+            == (helper.file, helper.node.name, helper.node.lineno)
+            for src in self.stack
+        ):
             chain = " -> ".join(src.node.name for src in [*self.stack, helper])
             raise Error("E101", f"Recursive call: {chain}", span)
         if len(self.stack) >= 32:
@@ -812,7 +951,8 @@ class Analyzer:
         params = helper.node.args.args
         if len(params) != len(args):
             self.fail(node, f"{helper.node.name} expects {len(params)} positional arguments")
-        names = {p.arg: arg for p, arg in zip(params, args)}
+        names = {p.arg: arg for p, arg in zip(params, args, strict=True)}
+        self.capture_code(helper)
         self.stack.append(helper)
         self.source = helper
         try:
@@ -820,8 +960,13 @@ class Analyzer:
         finally:
             self.stack.pop()
             self.source = self.stack[-1]
-        return [(replace(p, names=path.names.copy(), result=_PENDING),
-                 None if p.result is _PENDING else p.result) for p in exits]
+        return [
+            (
+                replace(p, names=path.names.copy(), result=_PENDING),
+                None if p.result is _PENDING else p.result,
+            )
+            for p in exits
+        ]
 
 
 def analyze(callback) -> Plan:
