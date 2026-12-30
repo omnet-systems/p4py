@@ -11,8 +11,10 @@ from .diagnostics import Error, Span
 from .ir import Parameter, Plan, Table
 from .resources import MAC, Map, PrefixMap, record_fields
 from .values import Port
+from .widths import UNSIGNED_TYPES, is_unsigned_type
 
 WIDTHS = {MAC: 48, Port: 9, IPv4Address: 32, IPv6Address: 128}
+WIDTHS.update({kind: kind.bits for kind in UNSIGNED_TYPES})
 
 
 def describe(name: str, resource: Map, span: Span) -> Table:
@@ -42,6 +44,9 @@ def schema(plan: Plan) -> list[dict]:
                            for p in table.parameters],
             "action_bits": sum(p.bits for p in table.parameters), "source": asdict(table.span),
         })
+    for name, (size, span) in sorted(plan.counters.items()):
+        items.append({"id": name, "kind": "counter", "size": size, "unit": "packets",
+                      "symbol": "p4py_" + name, "source": asdict(span)})
     return items
 
 
@@ -67,11 +72,13 @@ def populate(resources: dict[str, Map], entries: dict):
     for name, records in entries.items():
         if name not in resources:
             raise ValueError(f"Unknown resource {name!r}")
+        if not isinstance(resources[name], Map):
+            raise ValueError(f"{name}: only maps accept entries")
         if not isinstance(records, dict):
             raise ValueError(f"{name}: entries must be a JSON object")
         table = resources[name].clone()
         for key, value in records.items():
-            if table.key_type is Port and isinstance(key, str):
+            if (table.key_type is Port or is_unsigned_type(table.key_type)) and isinstance(key, str):
                 key = int(key, 10)
             decoded = IPv4Network(key) if isinstance(table, PrefixMap) else _decode(table.key_type, key)
             table[decoded] = _decode(table.value_type, value)

@@ -2,7 +2,7 @@
 
 Write a packet processor in Python. Test it locally. Compile it to readable P4₁₆.
 
-**Milestone 3.** The forwarding, Ethernet switch and IPv4 router examples run directly and compile for BMv2. See the [roadmap](docs/roadmap.md) for verification evidence.
+**Milestone 4.** All ten example programs run in Python and on BMv2. See the [roadmap](docs/roadmap.md) for verification evidence.
 
 ```python
 from p4py import MAC, Map, Port, drop, run, send
@@ -21,7 +21,7 @@ if __name__ == "__main__":
 
 A packet arrives on one device. Look up its destination in a map populated by the control plane. A missing entry drops the packet. A hit sends it to the selected port. Each device can use the same program with different entries.
 
-The intended workflow starts with ordinary Python files and local tests. The first compiler backend will produce P4 for BMv2 simple_switch using v1model. Hardware support requires separate validation.
+Start with ordinary Python files and local tests. The compiler emits P4 for BMv2 simple_switch using v1model. Hardware support requires separate validation.
 
 ## Start here
 

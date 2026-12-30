@@ -1,6 +1,6 @@
 # Example contracts
 
-These files exercise the proposed API. They are valid Python syntax and become executable as milestones land. Each row describes a separate program and acceptance fixture.
+Each file is an executable Python program. Each row describes a separate program and acceptance fixture.
 
 | Program | Positive case | Boundary or negative case |
 | --- | --- | --- |
@@ -15,4 +15,4 @@ These files exercise the proposed API. They are valid Python syntax and become e
 | [arp](arp.py) | A valid ARP request exits port 2 | IPv4 drops |
 | [protocol_dispatch](protocol_dispatch.py) | Ethernet types 0x0800 and 0x86DD select ports 1 and 2 | Unknown discriminator drops. No IP fields are read |
 
-Use unfragmented packets with fixed headers for baseline fixtures. The NAT example requires full TCP checksum support. Until then its expected compiler result is E301. A negative-only test cannot count toward ten working examples.
+Use unfragmented packets with fixed headers for baseline fixtures. The NAT example requires full TCP checksum support. A target without that support must reject it with E301. A negative-only test cannot count toward ten working examples.

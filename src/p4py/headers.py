@@ -1,6 +1,6 @@
 """Fixed wire layouts, in network bit order. Each type owns its validation."""
 from dataclasses import dataclass
-from ipaddress import IPv4Address
+from ipaddress import IPv4Address, IPv6Address
 
 from .resources import MAC
 
@@ -85,8 +85,61 @@ class IPv4(Header):
         "total_length": Field(16), "identification": Field(16),
         "flags": Field(3), "fragment_offset": Field(13),
         "ttl": Field(8, writable=True), "protocol": Field(8), "checksum": Field(16),
-        "src": Field(32, IPv4Address), "dst": Field(32, IPv4Address),
+        "src": Field(32, IPv4Address, True), "dst": Field(32, IPv4Address, True),
     }
 
 
-LAYERS = {"ethernet": Ethernet, "ipv4": IPv4}
+
+class VLAN(Header):
+    vid: int
+    priority: int
+    dei: int
+    ethertype: int
+    layout = {"priority": Field(3), "dei": Field(1), "vid": Field(12), "ethertype": Field(16)}
+
+    def __init__(self, *, vid: int, priority: int = 0, dei: int = 0, ethertype: int = 0):
+        super().__init__(priority=priority, dei=dei, vid=vid, ethertype=ethertype)
+
+
+class ARP(Header):
+    layout = {
+        "hardware_type": Field(16), "protocol_type": Field(16),
+        "hardware_length": Field(8), "protocol_length": Field(8), "opcode": Field(16),
+        "src_mac": Field(48, MAC), "src": Field(32, IPv4Address),
+        "dst_mac": Field(48, MAC), "dst": Field(32, IPv4Address),
+    }
+
+
+class IPv6(Header):
+    layout = {
+        "version": Field(4), "traffic_class": Field(8), "flow_label": Field(20),
+        "payload_length": Field(16), "next_header": Field(8),
+        "hop_limit": Field(8, writable=True), "src": Field(128, IPv6Address),
+        "dst": Field(128, IPv6Address),
+    }
+
+
+class TCP(Header):
+    layout = {
+        "src_port": Field(16, writable=True), "dst_port": Field(16, writable=True),
+        "sequence_number": Field(32), "acknowledgment_number": Field(32),
+        "data_offset": Field(4), "reserved": Field(3), "flags": Field(9),
+        "window": Field(16), "checksum": Field(16), "urgent_pointer": Field(16),
+    }
+
+
+class UDP(Header):
+    layout = {"src_port": Field(16), "dst_port": Field(16), "length": Field(16), "checksum": Field(16)}
+
+
+class ICMP(Header):
+    layout = {"type": Field(8), "code": Field(8), "checksum": Field(16), "rest": Field(32)}
+
+
+# Declaration order is deparser order. Mutually exclusive layers never both emit.
+LAYERS = {"ethernet": Ethernet, "vlan": VLAN, "vlan2": VLAN, "arp": ARP, "ipv4": IPv4,
+          "ipv6": IPv6, "tcp": TCP, "udp": UDP, "icmpv4": ICMP, "icmpv6": ICMP}
+ETHERTYPES = {0x0800: "ipv4", 0x86DD: "ipv6", 0x0806: "arp"}
+TRANSPORTS = {"ipv4": {6: "tcp", 17: "udp", 1: "icmpv4"},
+              "ipv6": {6: "tcp", 17: "udp", 58: "icmpv6"}}
+EXTENSIONS = (0, 43, 44, 50, 51, 60, 135, 139, 140)

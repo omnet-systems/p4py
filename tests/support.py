@@ -1,5 +1,6 @@
 """Source-level fixtures shared by compiler tests."""
 from pathlib import Path
+import importlib.util
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,18 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
+
+
+def example(name):
+    """Load a fresh example without construction through the main guard."""
+    spec = importlib.util.spec_from_file_location(f"_example_{name}", EXAMPLES / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        del sys.modules[spec.name]
+    return module
 
 
 def cli(*args, stdin=""):

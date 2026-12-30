@@ -1,15 +1,13 @@
 """Contract and fixture tests for examples/ipv4_router.py."""
 from __future__ import annotations
 
-import importlib.util
 import json
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 
 from router_vectors import ROUTES, checksum, ipv4_frame, router_cases
-from support import EXAMPLES, cli
+from support import example, EXAMPLES, cli
 
 
 def _expected_dict(port: int | None, frame: bytes | None) -> dict:
@@ -49,22 +47,10 @@ class RouterFixtureTests(unittest.TestCase):
 
 
 class RouterExampleTests(unittest.TestCase):
-    def _load_router(self):
-        path = EXAMPLES / "ipv4_router.py"
-        name = f"_p4py_router_example_{id(self)}"
-        spec = importlib.util.spec_from_file_location(name, path)
-        self.assertIsNotNone(spec)
-        self.assertIsNotNone(spec.loader)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
-        self.addCleanup(sys.modules.pop, name, None)
-        spec.loader.exec_module(module)
-        return module
-
     def test_session_fixtures(self):
         from p4py import Session
 
-        router = self._load_router()
+        router = example("ipv4_router")
         session = Session(router.receive)
         session.install(ROUTES)
         for name, frame, port, expected in router_cases():
@@ -74,7 +60,7 @@ class RouterExampleTests(unittest.TestCase):
     def test_session_miss_without_entries(self):
         from p4py import Session
 
-        router = self._load_router()
+        router = example("ipv4_router")
         session = Session(router.receive)
         drop_result = {"decision": "drop", "port": None, "frame_hex": None}
         for dst in ("192.0.2.8", "192.0.3.8"):

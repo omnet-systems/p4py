@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .diagnostics import Span
+from .headers import ETHERTYPES, LAYERS
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,7 @@ class Finish:
     span: Span
     port: Expr | None
     edits: tuple[tuple[str, str, Expr], ...] = ()
+    tag_edit: TagEdit | None = None
 
 
 @dataclass(frozen=True)
@@ -74,7 +76,21 @@ class Lookup:
     key: Expr
 
 
-Operation = Finish | Branch | Lookup | Save
+@dataclass(frozen=True)
+class Count:
+    span: Span
+    symbol: str
+    index: Expr
+
+
+@dataclass(frozen=True)
+class TagEdit:
+    span: Span
+    # None removes the outer tag. Otherwise insert (priority, DEI, VID).
+    fields: tuple[Expr, Expr, Expr] | None
+
+
+Operation = Finish | Branch | Lookup | Save | Count | TagEdit
 
 
 @dataclass
@@ -82,6 +98,28 @@ class Plan:
     origin: Span
     operations: list[Operation] = field(default_factory=list)
     tables: dict[str, Table] = field(default_factory=dict)
+    counters: dict[str, tuple[int, Span]] = field(default_factory=dict)
     layers: set[str] = field(default_factory=lambda: {"ethernet"})
     updates: set[str] = field(default_factory=set)
     temporaries: list[Expr] = field(default_factory=list)
+    protocols: dict[str, tuple[int, type]] = field(default_factory=dict)
+
+    @property
+    def layouts(self):
+        return {**LAYERS, **{name: cls for name, (_, cls) in self.protocols.items()}}
+
+    @property
+    def ethertypes(self):
+        return {**ETHERTYPES, **{key: name for name, (key, _) in self.protocols.items()}}
+
+
+def checksum_updates(edits):
+    required = set()
+    for layer, field, _ in edits:
+        if layer == "ipv4":
+            required.add("ipv4")
+            if field in ("src", "dst"):
+                required.add("tcp")
+        if layer == "tcp":
+            required.add("tcp")
+    return required

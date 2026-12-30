@@ -1,4 +1,4 @@
-"""Hardware addresses and fixed-capacity tables read by packet callbacks."""
+"""Hardware addresses, fixed-capacity tables and counters used by packet callbacks."""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -12,6 +12,7 @@ from typing import Generic, TypeVar, get_type_hints
 from weakref import WeakKeyDictionary
 
 from .values import Port
+from .widths import UNSIGNED_TYPES
 
 K = TypeVar("K")
 V = TypeVar("V")
@@ -82,7 +83,8 @@ def _ipv6(value: IPv6Address) -> IPv6Address:
 
 # Each scalar type maps to a function returning a validated, immutable snapshot.
 _SNAPSHOTS = {MAC: _mac, Port: _port, IPv4Address: _ipv4, IPv6Address: _ipv6}
-_SCALARS = "MAC, Port, IPv4Address or IPv6Address"
+_SNAPSHOTS.update({kind: kind for kind in UNSIGNED_TYPES})
+_SCALARS = "MAC, Port, u1..u128, IPv4Address or IPv6Address"
 
 # Annotations are resolved once, while the defining module can still be imported.
 _records: WeakKeyDictionary[type, tuple[tuple[str, type], ...]] = WeakKeyDictionary()
@@ -255,9 +257,65 @@ class PrefixMap(Map):
         return None
 
 
+class Counter:
+    """A fixed array of packet counters constructed with Counter(size=n)."""
+
+    __slots__ = ("_size", "_counts")
+
+    def __init__(self, *, size: int):
+        if type(size) is not int:
+            raise TypeError("size must be an integer")
+        if size <= 0:
+            raise ValueError(f"size must be positive, got {size}")
+        self._size = size
+        self._counts: dict[int, int] = {}  # Only nonzero counters are stored.
+
+    @property
+    def size(self) -> int:
+        return self._size
+
+    def _current(self) -> Counter:
+        copies = _copies.get()
+        return self if copies is None else copies.get(self, self)
+
+    def _index(self, index: int) -> int:
+        if type(index) not in (int, Port, *UNSIGNED_TYPES):
+            raise TypeError(f"a counter index must be an integer, got {type(index).__name__}")
+        if not 0 <= index < self._size:
+            raise IndexError(f"counter index must be in [0, {self._size - 1}], got {index}")
+        return int(index)
+
+    @staticmethod
+    def _require_management() -> None:
+        if _copies.get() is not None:
+            raise TypeError("a Counter cannot be read while packets are processed")
+
+    def count(self, index: int) -> None:
+        """Add one packet to the selected counter."""
+        index = self._index(index)
+        counts = self._current()._counts
+        counts[index] = counts.get(index, 0) + 1
+
+    def read(self, index: int) -> int:
+        """Return one count, outside packet processing only."""
+        self._require_management()
+        return self._counts.get(self._index(index), 0)
+
+    def values(self) -> tuple[int, ...]:
+        """Return every count in index order, outside packet processing only."""
+        self._require_management()
+        return tuple(self._counts.get(index, 0) for index in range(self._size))
+
+    def clone(self) -> Counter:
+        """Return an independent array with the same size and counts."""
+        copy = type(self)(size=self._size)
+        copy._counts = dict(self._current()._counts)
+        return copy
+
+
 @contextmanager
 def activate(copies: dict):
-    """Redirect reads of each original resource to its copy and forbid Map assignment."""
+    """Redirect each original resource to its copy; forbid Map assignment and Counter reads."""
     token = _copies.set(dict(copies))
     try:
         yield

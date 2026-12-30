@@ -1,6 +1,7 @@
 """Isolated three-port simple_switch fixture. Every input needs a completion signal."""
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+import re
 import select
 import socket
 import struct
@@ -10,6 +11,24 @@ import time
 
 
 PORTS = range(3)
+# Linux if_packet.h. A packet socket may deliver the outer VLAN in metadata.
+SOL_PACKET, PACKET_AUXDATA = 263, 8
+VLAN_VALID, TPID_VALID = 1 << 4, 1 << 6
+AUX = struct.Struct("=IIIHHHH")
+
+
+def receive(sock):
+    data, controls, flags, address = sock.recvmsg(65536, socket.CMSG_SPACE(AUX.size))
+    if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC):
+        raise AssertionError("Truncated packet capture")
+    for level, kind, info in controls:
+        if (level, kind) == (SOL_PACKET, PACKET_AUXDATA):
+            status, _, _, _, _, tci, tpid = AUX.unpack_from(info)
+            if status & VLAN_VALID:
+                if not status & TPID_VALID:
+                    raise AssertionError("Missing TPID in VLAN capture")
+                data = data[:12] + struct.pack("!HH", tpid, tci) + data[12:]
+    return data, address
 
 
 def setup_ports():
@@ -76,6 +95,7 @@ class Switch:
                 sock = self.stack.enter_context(socket.socket(socket.AF_PACKET, socket.SOCK_RAW,
                                                               socket.htons(3)))
                 sock.bind((f"host{i}", 0))
+                sock.setsockopt(SOL_PACKET, PACKET_AUXDATA, 1)
                 self.ports.append(sock)
             return self
         except BaseException:
@@ -92,6 +112,14 @@ class Switch:
             raise AssertionError(f"Control plane rejected {command}\n{cli.stdout}\n{cli.stderr}")
         return cli.stdout
 
+    def counters(self, symbol: str, size: int) -> list[int]:
+        commands = "\n".join(f"counter_read {symbol} {i}" for i in range(size))
+        response = self.command(commands)
+        counts = re.findall(rf"{symbol}\[(\d+)\]\s*=\s*\(\d+ bytes, (\d+) packets\)", response)
+        if [int(i) for i, _ in counts] != list(range(size)):
+            raise AssertionError(f"Missing counter result in {response}")
+        return [int(value) for _, value in counts]
+
     def expect(self, data: bytes, port: int | None, output: bytes | None = None, *, ingress=0):
         """Count every copy on every port, then require a BMv2 log barrier for this frame."""
         sent = self.ports[ingress].send(data)
@@ -106,7 +134,7 @@ class Switch:
         deadline = time.monotonic() + (0.05 if not expected else 1)
         while (remaining := deadline - time.monotonic()) > 0:
             for sock in select.select(self.ports, [], [], remaining)[0]:
-                payload, address = sock.recvfrom(65536)
+                payload, address = receive(sock)
                 if address[2] != socket.PACKET_OUTGOING:
                     actual.append((self.ports.index(sock), payload))
                     deadline = time.monotonic() + 0.05

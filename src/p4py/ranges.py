@@ -8,11 +8,12 @@ from .control import WIDTHS
 from .ir import Expr, Interval
 from .resources import MAC
 from .values import MAX_PORT, Port
+from .widths import UNSIGNED_TYPES
 
 PORTS = Interval(0, MAX_PORT)
 BOOL = Interval(0, 1)
-NUMERIC = (int, Port)
-SCALARS = (int, bool, MAC, Port, IPv4Address, IPv6Address)
+NUMERIC = (int, Port, *UNSIGNED_TYPES)
+SCALARS = (*NUMERIC, bool, MAC, IPv4Address, IPv6Address)
 INVERSE = {"==": "!=", "!=": "==", "<": ">=", "<=": ">", ">": "<=", ">=": "<"}
 REVERSE = {"==": "==", "!=": "!=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}
 

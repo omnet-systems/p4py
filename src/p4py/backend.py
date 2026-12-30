@@ -2,10 +2,11 @@
 from dataclasses import asdict
 from textwrap import dedent
 
+from . import v1model
 from .control import encoded_entries, schema
 from .diagnostics import Span
 from .headers import LAYERS
-from .ir import Branch, Expr, Finish, Lookup, Operation, Plan, Save, Table
+from .ir import Branch, Count, Expr, Finish, Lookup, Operation, Plan, Save, Table, TagEdit, checksum_updates
 
 
 def cast(value: Expr, width: int) -> str:
@@ -22,12 +23,21 @@ def expression(value: Expr) -> str:
         return str(value.args[0])
     if value.op == "ingress":
         return "standard_metadata.ingress_port"
+    if value.op == "cast":
+        return f"(bit<{value.width}>)({expression(value.args[0])})"
     if value.op == "valid":
         return f"hdr.{value.args[0]}.isValid()"
     if value.op == "temp":
         return f"meta.edit_{value.args[0]}"
     if value.op == "field":
-        return "hdr." + ".".join(value.args)
+        layer, name = value.args
+        return f"hdr.{layer}.{v1model.field_name(layer, name)}"
+    if value.op == "network":
+        address, mask, network = value.args
+        return f"(({expression(address)} & {address.width}w0x{mask:x}) == {address.width}w0x{network:x})"
+    if value.op == "one_of":
+        item, choices = value.args
+        return "(" + " || ".join(f"{expression(item)} == {expression(v)}" for v in choices) + ")"
     if value.op == "present":
         return f"meta.{value.args[0]}_present"
     if value.op == "parameter":
@@ -60,10 +70,32 @@ class Emitter:
                 else:
                     text = f"standard_metadata.egress_spec = {cast(op.port, 9)};"
                 self.emit(text, op.span, indent=indent)
+                if op.tag_edit is not None:
+                    self.operations([op.tag_edit], indent)
                 for layer, name, value in op.edits:
-                    self.emit(f"hdr.{layer}.{name} = {expression(value)};", op.span, indent=indent)
-                for layer in sorted({layer for layer, _, _ in op.edits} & self.plan.updates):
+                    field = v1model.field_name(layer, name)
+                    self.emit(f"hdr.{layer}.{field} = {expression(value)};", op.span, indent=indent)
+                for layer in sorted(checksum_updates(op.edits)):
                     self.emit(f"meta.dirty_{layer} = true;", op.span, indent=indent)
+            elif isinstance(op, Count):
+                self.emit(f"{op.symbol}.count({cast(op.index, 32)});", op.span, indent=indent)
+            elif isinstance(op, TagEdit):
+                if op.fields is None:
+                    self.emit("""
+                        hdr.ethernet.ethertype = hdr.vlan.ethertype;
+                        hdr.vlan = hdr.vlan2;
+                        hdr.vlan2.setInvalid();
+                    """, op.span, indent=indent)
+                else:
+                    priority, dei, vid = op.fields
+                    self.emit(f"""
+                        hdr.vlan.setValid();
+                        hdr.vlan.priority = {cast(priority, 3)};
+                        hdr.vlan.dei = {cast(dei, 1)};
+                        hdr.vlan.vid = {cast(vid, 12)};
+                        hdr.vlan.ethertype = hdr.ethernet.ethertype;
+                        hdr.ethernet.ethertype = 0x8100;
+                    """, op.span, indent=indent)
             elif isinstance(op, Save):
                 self.emit(f"{expression(op.target)} = {cast(op.value, op.target.width)};",
                           op.span, indent=indent)
@@ -75,13 +107,17 @@ class Emitter:
                 self.emit("}", op.span, indent=indent)
             elif isinstance(op, Lookup):
                 sym = op.table.symbol
-                self.emit(f"meta.{sym}_key = {expression(op.key)};", op.span, indent=indent)
+                self.emit(f"meta.{sym}_key = {cast(op.key, op.table.key.bits)};", op.span, indent=indent)
                 self.emit(f"{sym}.apply();", op.span, indent=indent)
             else:
                 raise AssertionError(f"Unknown operation {op!r}")
 
     def metadata(self):
         self.emit("struct metadata_t {")
+        if "vlan" in self.plan.layers and self.plan.layers & {"ipv4", "ipv6"}:
+            self.emit("bit<32> link_size;", indent=1)
+        if self.plan.layers & {"tcp", "udp", "icmpv4", "icmpv6"}:
+            self.emit("bit<16> l4_length;", indent=1)
         for layer in sorted(self.plan.updates):
             self.emit(f"bool dirty_{layer};", indent=1)
         for i, temp in enumerate(self.plan.temporaries):
@@ -118,64 +154,28 @@ class Emitter:
         """, table.span, indent=1)
 
     def headers(self):
-        order = [name for name in LAYERS if name in self.plan.layers]
+        order = [name for name in self.plan.layouts if name in self.plan.layers]
         for layer in order:
+            if layer == "vlan2":
+                continue  # Both instances must use the same nominal header type.
             self.emit(f"header {layer}_t {{")
-            for name, field in LAYERS[layer].layout.items():
-                self.emit(f"bit<{field.bits}> {name};", indent=1)
+            for name, field in self.plan.layouts[layer].layout.items():
+                self.emit(f"bit<{field.bits}> {v1model.field_name(layer, name)};", indent=1)
             self.emit("}")
+        if "tcp" in self.plan.updates:
+            self.emit(f"header tcp_data_t {{ varbit<{v1model.MAX_TCP_DATA * 8}> data; }}")
+            order.append("tcp_data")
         self.emit("struct headers_t {")
         for layer in order:
-            self.emit(f"{layer}_t {layer};", indent=1)
-        self.emit("}")
-
-    def parser(self):
-        self.emit("""
-            parser Parse(packet_in input_packet, out headers_t hdr, inout metadata_t meta,
-                         inout standard_metadata_t standard_metadata) {
-                state start {
-                    input_packet.extract(hdr.ethernet);
-        """)
-        if "ipv4" in self.plan.layers:
-            self.emit("""
-                transition select(hdr.ethernet.ethertype) {
-                    0x0800: parse_ipv4;
-                    default: accept;
-                }
-            """, indent=2)
-            self.emit("""
-                }
-                state parse_ipv4 {
-                    input_packet.extract(hdr.ipv4);
-                    verify(hdr.ipv4.version == 4 && hdr.ipv4.ihl == 5, error.NoMatch);
-                    verify((hdr.ipv4.flags & 1) == 0 && hdr.ipv4.fragment_offset == 0, error.NoMatch);
-                    verify(hdr.ipv4.total_length >= 20, error.NoMatch);
-                    verify((bit<32>)hdr.ipv4.total_length + 14 <= standard_metadata.packet_length,
-                           error.PacketTooShort);
-            """, indent=1)
-        self.emit("transition accept;", indent=2)
-        self.emit("}", indent=1)
-        self.emit("}")
-
-    def checksums(self):
-        self.emit("control Update(inout headers_t hdr, inout metadata_t meta) {")
-        self.emit("apply {", indent=1)
-        if "ipv4" in self.plan.updates:
-            self.emit("""
-                update_checksum(meta.dirty_ipv4 && hdr.ipv4.isValid(),
-                    { hdr.ipv4.version, hdr.ipv4.ihl, hdr.ipv4.diffserv, hdr.ipv4.total_length,
-                      hdr.ipv4.identification, hdr.ipv4.flags, hdr.ipv4.fragment_offset,
-                      hdr.ipv4.ttl, hdr.ipv4.protocol, hdr.ipv4.src, hdr.ipv4.dst },
-                    hdr.ipv4.checksum, HashAlgorithm.csum16);
-            """, indent=2)
-        self.emit("}", indent=1)
+            kind = "vlan" if layer == "vlan2" else layer
+            self.emit(f"{kind}_t {layer};", indent=1)
         self.emit("}")
 
     def render(self):
         self.emit("#include <core.p4>\n#include <v1model.p4>")
         self.headers()
         self.metadata()
-        self.parser()
+        v1model.parser(self.plan, self.emit)
         self.emit("""
             control Verify(inout headers_t hdr, inout metadata_t meta) {
                 apply {}
@@ -184,6 +184,9 @@ class Emitter:
             control IngressImpl(inout headers_t hdr, inout metadata_t meta,
                                 inout standard_metadata_t standard_metadata) {
         """)
+        for name, (size, span) in self.plan.counters.items():
+            self.emit(f'@name(".p4py_{name}") counter({size}, CounterType.packets) p4py_{name};',
+                      span, indent=1)
         for table in self.plan.tables.values():
             self.table(table)
         self.emit("apply {", indent=1)
@@ -206,14 +209,16 @@ class Emitter:
             }
 
         """)
-        self.checksums()
+        v1model.checksums(self.plan, self.emit)
         self.emit("""
             control Emit(packet_out output_packet, in headers_t hdr) {
                 apply {
         """)
-        for name in LAYERS:
+        for name in self.plan.layouts:
             if name in self.plan.layers:
                 self.emit(f"output_packet.emit(hdr.{name});", indent=2)
+        if "tcp" in self.plan.updates:
+            self.emit("output_packet.emit(hdr.tcp_data);", indent=2)
         self.emit("""
                 }
             }
@@ -224,14 +229,9 @@ class Emitter:
 
 
 def report(plan: Plan) -> dict:
-    paths = [["ethernet"]]
-    if "ipv4" in plan.layers:
-        paths.append(["ethernet", "ipv4"])
     return {
         "version": 1, "target": "bmv2-v1model", "verified": False,
-        "parser": {"paths": paths, "max_bytes": max(sum(LAYERS[p].size() for p in path)
-                                                    for path in paths),
-                   "profile": "fixed headers, unfragmented IPv4"},
+        "parser": v1model.parser_report(plan),
         "checksums": {"verify": [], "update": sorted(plan.updates)},
         "resources": schema(plan), "unsupported": [], "physical_allocation": None,
     }

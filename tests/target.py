@@ -128,6 +128,159 @@ if __name__ == "__main__": run(route)
                 target.expect(ipv4_frame(ttl=ttl), 2 if ttl == 254 else 1, ipv4_frame(ttl=ttl+1))
             target.expect(ipv4_frame(ttl=255), None)
 
+    def test_06_seven_remaining_programs(self):
+        from protocol_vectors import ENTRIES, protocol_cases
+        from p4py import table_commands
+        from switch import Switch
+
+        fixtures = protocol_cases()
+        self.assertEqual(set(fixtures), {"arp", "ecmp", "firewall", "nat", "protocol_dispatch",
+                                         "telemetry", "vlan"})
+        for program, cases in sorted(fixtures.items()):
+            with self.subTest(program=program):
+                output = self.pipeline(program)
+                commands = []
+                if program in ENTRIES:
+                    rows = self.root / (program + "-entries")
+                    build(EXAMPLES / f"{program}.py", rows, entries=ENTRIES[program])
+                    commands = table_commands(rows)
+                with Switch(output) as target:
+                    for command in commands:
+                        self.assertIn("Entry has been added", target.command(command))
+                    if program == "telemetry":
+                        self.assertEqual(target.counters("p4py_traffic", 2), [0, 0])
+                    for label, data, port, expected in cases:
+                        with self.subTest(case=label):
+                            target.expect(data, port, expected)
+                    if program == "telemetry":
+                        self.assertEqual(target.counters("p4py_traffic", 2), [1, 2])
+
+    def test_07_protocol_profiles(self):
+        from switch import Switch, check_pcap
+        from layer_cases import DISPATCH, layer_cases
+        source = self.root / "layers.py"
+        source.write_text(DISPATCH)
+        build(source, self.root / "layers", verify=True)
+        cases = layer_cases()
+        # Linux removes an incomplete VLAN before the veth peer can see it.
+        # Feed the entire set, including incomplete tags, via the PCAP backend.
+        check_pcap(self.root / "layers", [row[1] for row in cases],
+                   {p: [data for _, data, port in cases if port == p] for p in range(3)},
+                   drops=[i for i, (_, _, port) in enumerate(cases) if port is None])
+        with Switch(self.root / "layers") as target:
+            for label, data, port in cases:
+                if data[12:14] == b"\x81\x00" and len(data) < 18:
+                    continue  # Already covered via PCAP above.
+                with self.subTest(case=label):
+                    target.expect(data, port, data if port is not None else None)
+
+    def test_08_remove_vlan(self):
+        from switch import Switch
+        from layer_cases import REMOVE_TAG, tagged
+        from router_vectors import ipv4_frame
+        source = self.root / "remove.py"
+        source.write_text(REMOVE_TAG)
+        build(source, self.root / "remove", verify=True)
+        with Switch(self.root / "remove") as target:
+            data = ipv4_frame()
+            one = tagged(data, 42)
+            target.expect(one, 1, data)
+            target.expect(tagged(one, 100), 1, one)
+            target.expect(data, None)
+
+    def test_09_nat_checksum_differential(self):
+        from differential import nat_cases
+        from p4py import table_commands
+        from protocol_vectors import ENTRIES
+        from switch import Switch
+        output = self.root / "nat"
+        build(EXAMPLES / "nat.py", output, verify=True, entries=ENTRIES["nat"])
+        with Switch(output) as target:
+            for command in table_commands(output):
+                self.assertIn("Entry has been added", target.command(command))
+            for label, frame, expected in nat_cases():
+                with self.subTest(case=label):
+                    target.expect(frame, 1, expected)
+
+    def test_10_telemetry_after_parser_failure(self):
+        from router_vectors import ipv4_frame
+        from switch import Switch
+        output = self.pipeline("telemetry")
+        with Switch(output) as target:
+            target.expect(ipv4_frame(), 1, ipv4_frame())
+            target.expect(ipv4_frame()[:33], None)
+            target.expect(ipv4_frame()[:14] + bytes(46), None)
+            self.assertEqual(target.counters("p4py_traffic", 2), [0, 1])
+
+    def test_11_custom_protocol(self):
+        from switch import Switch
+        from test_custom import CUSTOM, DATA, OUTPUT
+        source = self.root / "custom.py"
+        source.write_text(CUSTOM)
+        output = self.root / "custom"
+        build(source, output, verify=True)
+        with Switch(output) as target:
+            target.expect(DATA, 2, OUTPUT)
+            target.expect(DATA[:16], None)
+            target.expect(DATA[:15] + b"\xff\xff" + DATA[17:], None)
+            target.expect(DATA[:12] + b"\x88\xb6" + DATA[14:], None)
+
+    def test_12_constant_loop_and_enum_dispatch(self):
+        from switch import Switch
+        from test_subset import POLICY, kind_frame
+        source = self.root / "selection.py"
+        source.write_text(POLICY)
+        output = self.root / "selection"
+        build(source, output, verify=True)
+        with Switch(output) as target:
+            for key, port in [(0x800, 1), (0x86dd, 2), (0x88b5, None)]:
+                frame = kind_frame(key)
+                target.expect(frame, port, frame if port else None)
+
+    def test_13_vlan_saved_values(self):
+        from layer_cases import tagged
+        from router_vectors import ipv4_frame
+        from switch import Switch
+        from test_semantics import SAVED_REMOVE, SAVED_VLAN
+
+        data = ipv4_frame()
+        single = tagged(data, 100)
+        inner = tagged(data, 42)
+        double = tagged(inner, 100)
+        for program, rows in [(SAVED_VLAN, [(data, 1, single), (single, None, None)]),
+                              (SAVED_REMOVE, [(single, 2, data), (double, 1, inner)])]:
+            source = self.root / "links.py"
+            source.write_text(program)
+            out = self.root / "links"
+            build(source, out, verify=True)
+            with Switch(out) as target:
+                for frame, port, expected in rows:
+                    with self.subTest(size=len(frame)):
+                        target.expect(frame, port, expected)
+
+    def test_14_impossible_negative_comparison(self):
+        from router_vectors import ipv4_frame
+        from switch import Switch
+        from test_semantics import IMPOSSIBLE
+        source, output = self.root / "negative.py", self.root / "negative"
+        source.write_text(IMPOSSIBLE)
+        build(source, output, verify=True)
+        with Switch(output) as target:
+            data = ipv4_frame(ttl=255)
+            target.expect(data, 2, data)
+
+    def test_15_same_counter_across_modules(self):
+        from switch import Switch
+        from test_semantics import COUNTER_IMPORT, COUNTER_MODULE
+        (self.root / "support_counter.py").write_text(COUNTER_MODULE)
+        source = self.root / "counting.py"
+        source.write_text(COUNTER_IMPORT)
+        out = self.root / "counting"
+        build(source, out, verify=True)
+        with Switch(out) as target:
+            target.expect(BASELINE, 1, BASELINE)
+            self.assertEqual(target.counters("p4py_traffic", 2), [0, 2])
+
 
 def main():
     for tool in [*PINS, "simple_switch_CLI", "unshare", "ip"]:

@@ -1,9 +1,8 @@
 """Python API and CLI coverage for examples/ethernet_switch.py."""
-import importlib.util
 import json
 import unittest
 
-from support import EXAMPLES, ProgramTest, ROOT, cli
+from support import example as load_example, EXAMPLES, ProgramTest, ROOT, cli
 
 SWITCH_SOURCE = EXAMPLES / "ethernet_switch.py"
 SWITCH_VECTORS = json.loads((ROOT / "tests/vectors.json").read_text(encoding="utf-8"))[2:4]
@@ -18,19 +17,6 @@ BAD_ENTRIES = [
 ]
 
 
-def load_switch_example():
-    try:
-        from examples import ethernet_switch
-        return ethernet_switch
-    except ModuleNotFoundError as exc:
-        if exc.name not in ("examples", "examples.ethernet_switch"):
-            raise
-        spec = importlib.util.spec_from_file_location("ethernet_switch", SWITCH_SOURCE)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
-
-
 class SwitchExampleTests(ProgramTest):
     def write_entries(self, name, payload):
         path = self.root / name
@@ -41,7 +27,7 @@ class SwitchExampleTests(ProgramTest):
     def test_vectors_fresh_sessions(self):
         from p4py import Session
 
-        example = load_switch_example()
+        example = load_example("ethernet_switch")
         for index, row in enumerate(SWITCH_VECTORS, start=2):
             with self.subTest(vector=index):
                 self.assertEqual(row["program"], "ethernet_switch")
@@ -53,7 +39,7 @@ class SwitchExampleTests(ProgramTest):
     def test_miss_hit_and_replace_with_port_zero(self):
         from p4py import MAC, Session
 
-        example = load_switch_example()
+        example = load_example("ethernet_switch")
         session = Session(example.receive)
         self.assertEqual(session.process(FRAME, ingress=0).to_dict(), SWITCH_VECTORS[0]["expected"])
         session.resources["ports"][MAC(DST_MAC)] = 2
@@ -67,7 +53,7 @@ class SwitchExampleTests(ProgramTest):
     def test_separate_session_state(self):
         from p4py import MAC, Session
 
-        example = load_switch_example()
+        example = load_example("ethernet_switch")
         first, second = Session(example.receive), Session(example.receive)
         first.resources["ports"][MAC(DST_MAC)] = 2
         self.assertEqual(first.process(FRAME, ingress=0).to_dict(), SWITCH_VECTORS[1]["expected"])
@@ -75,7 +61,7 @@ class SwitchExampleTests(ProgramTest):
 
     def test_invalid_or_unknown_entries_rejected(self):
         from p4py import Error, Session
-        example = load_switch_example()
+        example = load_example("ethernet_switch")
         for label, entries in BAD_ENTRIES:
             with self.subTest(case=label):
                 session = Session(example.receive)

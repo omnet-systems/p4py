@@ -49,7 +49,7 @@ class Session:
         else:
             frame = Frame(frame, ingress)
         try:
-            packet = Packet(frame, self.plan.layers)
+            packet = Packet(frame, self.plan)
         except Malformed:
             return Result(drop(), None)
         copies = {obj: self.resources[name] for name, obj in self._originals.items()}

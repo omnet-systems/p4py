@@ -31,3 +31,9 @@ Complete the smallest end-to-end path before generalizing. A missing backend is 
   BMv2, including /0 and /24, TTL boundaries, both rewritten MACs, payload and
   padding, checksum bytes, and malformed packets. A second policy checks
   arithmetic widening and scalar reads captured before a packet edit.
+- **M4** passed 172 fast tests on CPython 3.11 and 3.14 and 15 target tests
+  on 3.11. All ten original examples compiled twice with identical artifacts.
+  Python and BMv2 checks include 40 seeded TCP translations, malformed input,
+  stacked tags, counters before drops and ARP, IPv6, UDP and both ICMP families.
+  Separate programs exercise custom headers, saved values across VLAN edits,
+  unsigned comparisons and resource aliases across modules.
