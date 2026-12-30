@@ -126,6 +126,7 @@ class Plan:
     tables: dict[str, Table] = field(default_factory=dict)
     counters: dict[str, tuple[int, Span]] = field(default_factory=dict)
     layers: set[str] = field(default_factory=lambda: {"ethernet"})
+    transports: set[tuple[str, str]] = field(default_factory=set)
     updates: set[str] = field(default_factory=set)
     temporaries: list[Expr] = field(default_factory=list)
     protocols: dict[str, tuple[int, type]] = field(default_factory=dict)

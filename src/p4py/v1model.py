@@ -28,7 +28,7 @@ def parser_report(plan: Plan) -> dict:
             if layer in plan.layers:
                 paths.append([*link, layer])
                 for transport in TRANSPORTS.get(layer, {}).values():
-                    if transport in plan.layers:
+                    if (layer, transport) in plan.transports:
                         paths.append([*link, layer, transport])
     sizes = [sum(plan.layouts[p].size() for p in path) for path in paths]
     maximum = max(sizes)
@@ -108,7 +108,9 @@ def parser(plan, emit):
     for family, choices in TRANSPORTS.items():
         if family not in layers:
             continue
-        transitions = [(proto, name) for proto, name in choices.items() if name in layers]
+        transitions = [
+            (proto, name) for proto, name in choices.items() if (family, name) in plan.transports
+        ]
         if family == "ipv4":
             selector, length = "hdr.ipv4.protocol", "hdr.ipv4.total_length - 20"
             lines = [
@@ -176,7 +178,7 @@ def checksums(plan, emit):
                 "hdr.ipv6.src, hdr.ipv6.dst, 16w0, meta.l4_length, 24w0, hdr.ipv6.next_header",
             ),
         ]:
-            if family in plan.layers:
+            if (family, "tcp") in plan.transports:
                 emit(
                     f"""
                     update_checksum(meta.dirty_tcp && hdr.{family}.isValid() && hdr.tcp.isValid(),

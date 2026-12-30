@@ -25,7 +25,7 @@ class Packet:
         self._wire = frame.data
         self._offset = 0
         self._headers: list[Header] = []
-        self._layers = layers
+        self._transports = plan.transports
         self.ethernet = self._extract(Ethernet)
         self.vlans = (None, None)
         self.arp = self.ipv4 = self.ipv6 = None
@@ -85,7 +85,7 @@ class Packet:
 
     def _transport(self, family, discriminator, length):
         name = TRANSPORTS[family].get(discriminator)
-        if name not in self._layers:
+        if (family, name) not in self._transports:
             return
         kind = LAYERS[name]
         if length < kind.size():

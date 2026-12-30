@@ -17,7 +17,7 @@ from typing import NoReturn
 
 from .control import describe
 from .diagnostics import Error
-from .headers import LAYERS, VLAN, Ethernet
+from .headers import LAYERS, TRANSPORTS, VLAN, Ethernet
 from .ir import (
     Branch,
     Count,
@@ -714,7 +714,6 @@ class Analyzer:
         return Expr(op, (left, right), int, bounds, width)
 
     def layer(self, name, path):
-        self.plan.layers.add(name)
         if name in ("vlan", "vlan2"):
             self.plan.layers.update(("vlan", "vlan2"))
             if path.tag_edit is not None:
@@ -723,13 +722,24 @@ class Analyzer:
                 if path.tag_edit.fields is not None:
                     return OptionalValue(literal(True), View(name, path.generation))
                 name = "vlan2"  # Removing the outer tag exposes the original inner tag.
-        elif name in ("tcp", "udp"):
-            if not path.facts.truth.get(predicate("valid", "ipv6")):
-                self.plan.layers.add("ipv4")
-            if not path.facts.truth.get(predicate("valid", "ipv4")):
-                self.plan.layers.add("ipv6")
-        elif name in ("icmpv4", "icmpv6"):
-            self.plan.layers.add("ipv4" if name == "icmpv4" else "ipv6")
+        elif name in ("tcp", "udp", "icmpv4", "icmpv6"):
+            # Reading UDP only under an IPv4 guard must not make an unrelated
+            # IPv6 branch reject malformed UDP, even when both IP layers occur.
+            families = {
+                family: path.facts.truth.get(predicate("valid", family)) for family in TRANSPORTS
+            }
+            possible = [
+                family
+                for family, present in families.items()
+                if present is not False
+                and (present or not any(families.values()))
+                and name in TRANSPORTS[family].values()
+            ]
+            if not possible:
+                return OptionalValue(literal(False), View(name, path.generation))
+            self.plan.layers.update(possible)
+            self.plan.transports.update((family, name) for family in possible)
+        self.plan.layers.add(name)
         view = View(name, path.generation)
         return view if name == "ethernet" else OptionalValue(predicate("valid", name), view)
 
@@ -847,12 +857,18 @@ class Analyzer:
             for current, fields in outcomes:
                 for end, value in self.evaluate(kw.value, current):
                     expected = unsigned(VLAN.layout[kw.arg].bits)
+                    value = self.required(value, kw.value, end)
+                    bounds = (
+                        end.facts.bounds(value) if isinstance(value, Expr) else type(value).__name__
+                    )
                     if (
                         not isinstance(value, Expr)
-                        or value.kind is not int
-                        or not end.facts.bounds(value).within(expected)
+                        or value.kind not in NUMERIC
+                        or not bounds.within(expected)
                     ):
-                        self.fail(kw, f"Expected VLAN {kw.arg} in {expected}", "E102")
+                        self.fail(
+                            kw, f"Expected VLAN {kw.arg} in {expected}, inferred {bounds}", "E102"
+                        )
                     following.append((end, {**fields, kw.arg: value}))
             outcomes = following
         return [(p, Tag(tuple(fields[n] for n in names))) for p, fields in outcomes]

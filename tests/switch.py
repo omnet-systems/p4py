@@ -176,21 +176,27 @@ class Switch:
         sent = self.ports[ingress].send(data)
         if sent != len(data):
             raise AssertionError("Short injection")
-        completion = "Dropping packet" if port is None else "Transmitting packet"
-        token = f"[{self.frames}.0] [cxt 0] {completion}"
-        _wait(self.proc, self.log, lambda log: token in log)
+        # Distinguish a wrong decision from a stalled switch. Consume a real
+        # completion in either case so a mismatch cannot offset the next case.
+        prefix = f"[{self.frames}.0] [cxt 0] "
+        events = ("Dropping packet", "Transmitting packet")
+        _wait(self.proc, self.log, lambda log: any(prefix + event in log for event in events))
         self.frames += 1
+        completion = "Dropping packet" if port is None else "Transmitting packet"
+        log = self.log.read_text()
+        observed = [event for event in events if prefix + event in log]
         expected = [] if port is None else [(port, output)]
         actual = []
-        deadline = time.monotonic() + (0.05 if not expected else 1)
+        deadline = time.monotonic() + (1 if "Transmitting packet" in observed else 0.05)
         while (remaining := deadline - time.monotonic()) > 0:
             for sock in select.select(self.ports, [], [], remaining)[0]:
                 payload, address = receive(sock)
                 if address[2] != socket.PACKET_OUTGOING:
                     actual.append((self.ports.index(sock), payload))
                     deadline = time.monotonic() + 0.05
-        if expected != actual or self.proc.poll() is not None:
+        if observed != [completion] or expected != actual or self.proc.poll() is not None:
             raise AssertionError(
+                f"{prefix}expected {completion}, observed {observed!r}\n"
                 f"input {data.hex()}\nexpected {expected!r}\nobserved {actual!r}"
                 f"\n{self.log.read_text()[-2000:]}"
             )

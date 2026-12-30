@@ -1,7 +1,7 @@
 """Use a synthetic mismatch to test failure retention without a target toolchain."""
 
 import json
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from support import ProgramTest
 from switch import Switch, check_pcap
@@ -48,3 +48,21 @@ class ReproducerTests(ProgramTest):
         trace = self.saved_trace(exc.exception)
         self.assertEqual(trace["inputs"], ["00" * 13])
         self.assertEqual(trace["drops"], [0])
+
+    def test_wrong_switch_decision_advances_the_frame_for_the_next_case(self):
+        switch = Switch(self.out)
+        switch.ports = [Mock()]
+        switch.ports[0].send.return_value = 2
+        switch.proc = Mock()
+        switch.proc.poll.return_value = None
+        switch.log = self.root / "switch.log"
+        switch.log.write_text("[0.0] [cxt 0] Dropping packet at the end of ingress\n")
+        with (
+            patch("switch.select.select", return_value=([], [], [])),
+            patch("switch.tempfile.mkdtemp", self.mktemp),
+            self.assertRaisesRegex(AssertionError, "Dropping packet") as exc,
+        ):
+            switch.expect(b"in", 1, b"out")
+        self.assertEqual(switch.frames, 1)
+        self.assertIn("Transmitting packet", str(exc.exception))
+        self.assertEqual(self.saved_trace(exc.exception)["events"][0]["port"], 1)

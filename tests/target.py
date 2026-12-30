@@ -407,6 +407,49 @@ if __name__ == "__main__": run(route)
             target.command(f"table_modify {table['table']} {table['action']} 0 511")
             target.expect(hit, None)
 
+    def test_21_family_specific_transport_parsing(self):
+        from switch import Switch
+        from test_parse_paths import POLICY, mixed_cases
+
+        source, output = self.root / "families.py", self.root / "families"
+        source.write_text(POLICY)
+        build(source, output, verify=True)
+        with Switch(output) as target:
+            for label, frame, port, expected in mixed_cases():
+                with self.subTest(case=label):
+                    target.expect(frame, port, expected)
+
+    def test_22_dual_stack_tcp_checksum(self):
+        from switch import Switch
+        from test_parse_paths import DUAL, dual_cases
+
+        source, output = self.root / "dual.py", self.root / "dual"
+        source.write_text(DUAL)
+        build(source, output, verify=True)
+        with Switch(output) as target:
+            for frame, expected in dual_cases():
+                target.expect(frame, 1, expected)
+
+    def test_23_table_driven_vlan_fields(self):
+        from layer_cases import tagged
+        from switch import Switch
+        from test_custom import DATA, TAG_LOOKUP
+
+        from p4py import table_commands
+
+        source, output = self.root / "tags.py", self.root / "tags"
+        source.write_text(TAG_LOOKUP)
+        entries = {"tags": {"02:00:00:00:00:01": 100}}
+        build(source, output, verify=True, entries=entries)
+        with Switch(output) as target:
+            target.expect(DATA, None)
+            for command in table_commands(output):
+                self.assertIn("Entry has been added", target.command(command))
+            target.expect(DATA, 2, tagged(DATA, 0xB064))
+            target.expect(tagged(DATA, 1), None)
+            target.command("table_modify p4py_tags hit_p4py_tags 0 0")
+            target.expect(DATA, 2, tagged(DATA, 0xB000))
+
 
 def main():
     for tool in [*PINS, "simple_switch_CLI", "unshare", "ip"]:

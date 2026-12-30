@@ -32,6 +32,23 @@ if __name__ == "__main__":
 DATA = bytes.fromhex("02000000000102000000000288b5a201ff") + bytes(range(43))
 OUTPUT = DATA[:15] + b"\x02\x00" + DATA[17:]
 
+TAG_LOOKUP = """from p4py import Ethernet, MAC, Map, VLAN, drop, run, send, u1, u3, u12
+
+tags = Map[MAC, u12](capacity=4)
+
+def handle(p):
+    if p.vlan is not None:
+        return drop()
+    vid = tags.get(p.ethernet.dst)
+    if vid is None:
+        return drop()
+    p.insert_after(Ethernet, VLAN(vid=vid, priority=u3(5), dei=u1(1)))
+    return send(2)
+
+if __name__ == "__main__":
+    run(handle)
+"""
+
 
 class ProtocolBindingTests(ProgramTest):
     def test_wire_order_edits_and_truncation(self):
@@ -103,4 +120,22 @@ ports[MAC('02:00:00:00:00:01')] = 7""",
         """,
             prelude="from p4py import Ethernet, VLAN",
         )
+        self.rejected("E102")
+
+    def test_vlan_fields_accept_checked_widths_and_optional_lookups(self):
+        from layer_cases import tagged
+
+        self.source(TAG_LOOKUP)
+        entries = self.root / "tags.json"
+        for vid in (0, 100, 4095):
+            entries.write_text(json.dumps({"tags": {"02:00:00:00:00:01": vid}}))
+            result = cli("simulate", self.path, "--entries", entries, stdin=DATA.hex() + "\n")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            expected = tagged(DATA, 0xB000 | vid)
+            self.assertEqual(json.loads(result.stdout)["frame_hex"], expected.hex())
+        self.source(TAG_LOOKUP.replace("    if vid is None:\n        return drop()\n", ""))
+        self.rejected("E201")
+        self.source(TAG_LOOKUP.replace("u12", "u13"))
+        self.rejected("E102")
+        self.source(TAG_LOOKUP.replace("u1(1)", "True"))
         self.rejected("E102")
