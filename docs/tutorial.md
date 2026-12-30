@@ -12,7 +12,7 @@ $ . .venv/bin/activate
 $ python -m pip install .
 ```
 
-If you downloaded the wheel, use `python -m pip install ./p4py-0.1.0rc1-py3-none-any.whl` for the last command. Keep the environment active. Work in an empty directory for the rest of this tutorial.
+If you downloaded the [release wheel](https://github.com/omnet-systems/p4py/releases/tag/v0.1.0rc2), use `python -m pip install ./p4py-0.1.0rc2-py3-none-any.whl` for the last command. Keep the environment active. Work in an empty directory for the rest of this tutorial.
 
 ## Write the policy
 

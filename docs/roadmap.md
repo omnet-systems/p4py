@@ -44,3 +44,12 @@ Complete the smallest end-to-end path before generalizing. A missing backend is 
   records supported features and limits. The [verification guide](verification.md)
   describes the checks and how to reproduce the 51-case example archive.
   The attached release report records per-interpreter counts and hashes.
+
+## Release candidate follow-up
+
+Use 0.1.0rc2 for new installations. It rejects ambiguous table updates before
+simulation or compilation. In 0.1.0rc1, two spellings of the same MAC in one
+batch could choose different ports on the two paths. A separate fix keeps
+transport parsing on the IP families selected by the program. The new switch
+tests also alternate IPv4 and IPv6 TCP edits on a single pipeline and use a
+checked 12-bit table value to insert a VLAN tag.

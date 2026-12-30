@@ -46,7 +46,7 @@ Builds, release tagging and distribution uploads are separate operations.
 
 ## Release evidence
 
-The release includes `verification.json` with the exact interpreter versions, suite counts, target versions and hashes of the wheel and source archive. `SHA256SUMS` covers the published files. Download the [release assets](https://github.com/omnet-systems/p4py/releases/tag/v0.1.0rc1) into one directory and run `sha256sum -c SHA256SUMS` there.
+The release includes `verification.json` with the exact interpreter versions, suite counts, target versions and hashes of the wheel and source archive. `SHA256SUMS` covers the published files. Download the [release assets](https://github.com/omnet-systems/p4py/releases/tag/v0.1.0rc2) into one directory and run `sha256sum -c SHA256SUMS` there.
 
 The [example archive](replay.md) pairs the ten original Python sources with 51 inputs, expected decisions, control-plane configuration, and the generated and compiled programs. This separate export repeats the comparisons in fresh switch instances. It counts the input rows once, regardless of how many checks run per frame.
 
@@ -60,6 +60,8 @@ python tests/target.py --export build/examples
 | Inputs and state | All five original vector rows start fresh. The switch fixture also inserts and replaces entries on one live pipeline, checks the installed keys and verifies port 0. |
 | Routing | 16 cases with competing prefixes, TTL limits, complete MAC rewrites, checksum, data and padding. |
 | Protocol profiles | 26 cases through PCAP with additional virtual-link checks. Malformed inputs drop before counters. |
+| Mixed IP families | UDP under IPv4 and TCP under IPv6 in one program. Opaque bytes outside each selected path are forwarded unchanged. A second program alternates six TCP edits across both families. |
+| Table updates | Ambiguous batches fail before installation. A live table supplies 12-bit VLAN IDs, including an update to zero with nonzero priority and drop eligibility. |
 | Checksums | 40 seeded IPv4 TCP translations and 14 IPv6 edit and boundary cases with independent pseudo-header calculations. The inputs include wrong incoming checksums, odd lengths and nonzero link padding. |
 | Counters | Synchronized reads after the telemetry sequence observe [1, 2]. A separate program accesses one counter through two module aliases. |
 | Diagnostics | Both success and failure paths for the CLI. Stub compiler failures verify Python source mapping and generated P4 locations. Positive target cases require the actual pinned compiler and switch. |

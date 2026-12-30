@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "p4py"
-version = "0.1.0rc1"
+version = "0.1.0rc2"
 description = "Write packet processors in Python, simulate frames, and compile to P4₁₆"
 readme = "README.md"
 requires-python = ">=3.11"

@@ -1,4 +1,4 @@
-# Compatibility and known limits for 0.1.0rc1
+# Compatibility and known limits for 0.1.0rc2
 
 The first backend emits P4₁₆ for the BMv2 v1model software switch. The simulator calls the original Python function. The [verification guide](verification.md) lists the commands and release evidence.
 
@@ -33,10 +33,12 @@ Every row has positive and negative cases in both the Python and switch suites. 
 
 Every frame starts with a 14-byte Ethernet header. Exclude preamble and FCS. The compiler adds parsers only for reachable layer accesses. A program that reads only Ethernet can forward an opaque payload, even if its EtherType usually implies IP. Once a layer is in the parse plan, a recognized but malformed instance drops before user code or counters run. Inspect `report.json` for the inferred paths and extraction bounds.
 
+A TCP or UDP read after a check for IPv4 or IPv6 adds transport parsing for the possible IP families at that point. If all TCP reads are guarded by IPv6 presence, IPv4 TCP bytes stay opaque. Reading TCP without a family guard enables both families. The parser combines these requirements across all branches before running the callback.
+
 | Layer | Accepted layout and operations |
 | --- | --- |
 | Ethernet | Read destination, source and EtherType. Write either MAC address. |
-| 802.1Q | Reading VLANs enables up to two 0x8100 tags. A third recognized tag drops. Insert one outer tag on proven untagged input or remove the proven outer tag. Read header aliases again after a structural edit. |
+| 802.1Q | Reading VLANs enables up to two 0x8100 tags. A third recognized tag drops. Insert one outer tag on proven untagged input or remove the proven outer tag. A checked `u12` lookup can supply the VLAN ID. Read header aliases again after a structural edit. |
 | ARP | Ethernet hardware and IPv4 protocol, lengths 6 and 4. Read fields. |
 | IPv4 | Version 4, IHL 5, no fragments. Write TTL. Address replacement requires proven TCP for checksum repair. |
 | IPv6 | Fixed base header. Recognized extension headers are rejected. Write hop limit. |

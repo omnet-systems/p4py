@@ -2,9 +2,17 @@
 
 Write a packet processor as a Python function. Run it on Ethernet frames, then compile the same file into readable P4₁₆ for BMv2 `simple_switch`.
 
-**0.1.0rc1** targets v1model. Local simulation and P4 generation use Python 3.11 or newer with no runtime dependencies. Target verification uses p4c. See the [compatibility matrix](https://github.com/omnet-systems/p4py/blob/main/docs/compatibility.md) for tested versions and limits.
+**[0.1.0rc2](https://github.com/omnet-systems/p4py/releases/tag/v0.1.0rc2)** targets v1model. Local simulation and P4 generation use Python 3.11 or newer with no runtime dependencies. Target verification uses p4c. See the [compatibility matrix](https://github.com/omnet-systems/p4py/blob/main/docs/compatibility.md) for tested versions and limits.
 
 ## Try it
+
+To install the published wheel in a virtual environment, run
+
+```sh
+python -m pip install https://github.com/omnet-systems/p4py/releases/download/v0.1.0rc2/p4py-0.1.0rc2-py3-none-any.whl
+```
+
+The [tutorial](https://github.com/omnet-systems/p4py/blob/main/docs/tutorial.md) works with the wheel alone. To run the bundled examples, download the examples archive from the release or use a checkout.
 
 In a fresh checkout, create a virtual environment and install from the repository root.
 
