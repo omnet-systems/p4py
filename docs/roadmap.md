@@ -13,3 +13,11 @@ Keep deployment, PyPI upload and release tagging separate from building artifact
 ## Scope discipline
 
 Complete the smallest end-to-end path before generalizing. A missing backend is a recorded blocker for its gate, while independent frontend and simulation work continues. Add capabilities through explicit target checks. Keep examples and tests synchronized with every approved API change.
+
+## Verified milestones
+
+- **M1** passed the 41-test fast suite on CPython 3.11 and 3.14. Both tests in
+  `python tests/target.py` passed with p4c-bm2-ss 1.2.5.20 and simple_switch 1.15.9.
+  Independent builds matched byte for byte. Five full frames from 60 to 1514 bytes
+  left port 1 unchanged in a private Linux network namespace. File input confirmed
+  a drop at 13 bytes and an intact 14-byte header on send.

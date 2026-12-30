@@ -2,7 +2,7 @@
 
 Write a packet processor in Python. Test it locally. Compile it to readable P4₁₆.
 
-**Design preview.** This repository defines the API and acceptance tests for the first implementation. The examples use a proposed package. No compiler or simulator ships in this snapshot.
+**Milestone 1.** The forwarding example runs directly and compiles for BMv2. See the [roadmap](docs/roadmap.md) for implemented features. The following map example is the next milestone.
 
 ```python
 from p4py import MAC, Map, Port, drop, run, send
@@ -32,6 +32,16 @@ The intended workflow starts with ordinary Python files and local tests. The fir
 - [Simulation](docs/simulation.md), [verification](docs/testing.md) and the [roadmap](docs/roadmap.md) define release gates.
 - [Implementation brief](AGENTS.md) and [contributing](CONTRIBUTING.md) give the first task and checks.
 
-Run `python3 tests/check_spec.py` today to check the design snapshot. It needs only Python 3.11+ and does not execute examples.
+Use Python 3.11 or newer in a fresh virtual environment. Run these commands from the repository root.
+
+```sh
+python -m pip install -e .
+echo 02000000000102000000000288b5 | python examples/forwarding.py
+p4py check examples/forwarding.py
+p4py build examples/forwarding.py -o build/forwarding
+python -m unittest discover -s tests
+```
+
+Use `--verify` with `build` to compile with p4c. Only run trusted source files. The `check --syntax-only` mode and `python tests/check_spec.py` do not execute the program.
 
 [Apache License 2.0](LICENSE)

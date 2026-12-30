@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "p4py"
+version = "0.1.0rc1"
+description = "Write packet processors in Python, simulate frames, and compile to P4₁₆"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{name = "OMNET Systems"}]
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = []
+
+[project.scripts]
+p4py = "p4py.cli:main"
+
+[project.urls]
+Repository = "https://github.com/omnet-systems/p4py"
+Issues = "https://github.com/omnet-systems/p4py/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
