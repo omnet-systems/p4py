@@ -23,6 +23,8 @@ Use Python dataclasses for records and ipaddress for network membership. Validat
 
 Construction and test setup may assign entries with resource[key] = value. Replacing the same key consumes no extra slot. Reject excess entries, invalid types and out-of-range values before simulation or deployment. Packet callbacks cannot assign entries. Emit initial entries separately from the pipeline, with stable resource identifiers, key encodings and action parameters. Loading a pipeline alone does not install those entries.
 
+Supply each table key once per batch. For example, `aa:00:00:00:00:01` and `AA:00:00:00:00:01` identify the same MAC address. A batch containing both is ambiguous, so simulation and compilation reject the entire batch. A later call to `session.install` may replace an earlier entry using either spelling.
+
 One named module binding identifies each public resource in the first release. Distinct declarations must remain distinct. Aliases reference the same table. Reject ambiguous exports. Each session starts from a fresh copy of construction state. Counter reads belong to tests and management. Never promise a cross-packet order beyond the selected target.
 
 ## Simulate from a Python test

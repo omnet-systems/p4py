@@ -6,7 +6,7 @@ import sys
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from .control import table_commands
+from .control import load_control_json, table_commands
 from .diagnostics import Error, Span
 from .runtime import capture, stream
 
@@ -51,7 +51,7 @@ def main() -> int:
         entries = {}
         if getattr(args, "entries", None):
             try:
-                entries = json.loads(args.entries.read_text(encoding="utf-8"))
+                entries = load_control_json(args.entries.read_text(encoding="utf-8"))
                 if not isinstance(entries, dict):
                     raise ValueError("Expected a JSON object keyed by resource")
             except (OSError, ValueError, RecursionError) as exc:

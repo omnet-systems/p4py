@@ -14,11 +14,15 @@ from .source import check_registration
 
 
 def _worker(path: Path, operation: str, entries: dict | None = None) -> dict:
+    try:
+        config = json.dumps(entries if entries is not None else {}, allow_nan=False)
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise Error("E102", f"Invalid entries: {exc}", Span(path.name)) from None
     process = subprocess.run(
         [sys.executable, "-m", "p4py._worker", str(path.resolve()), operation],
         capture_output=True,
         text=True,
-        input=json.dumps(entries if entries is not None else {}, sort_keys=True),
+        input=config,
     )
     if process.stderr:
         sys.stderr.write(process.stderr)

@@ -19,6 +19,23 @@ WIDTHS.update({kind: kind.bits for kind in UNSIGNED_TYPES})
 _BY_NAME = {kind.__name__: bits for kind, bits in WIDTHS.items()}
 
 
+def load_control_json(text: str):
+    """Reject ambiguous objects and non-JSON numeric constants before installation."""
+
+    def unique_object(pairs):
+        result = {}
+        for name, value in pairs:
+            if name in result:
+                raise ValueError(f"Repeated JSON key {name!r}")
+            result[name] = value
+        return result
+
+    def invalid_number(token):
+        raise ValueError(f"Invalid JSON number {token}")
+
+    return json.loads(text, object_pairs_hook=unique_object, parse_constant=invalid_number)
+
+
 def describe(name: str, resource: Map, span: Span) -> Table:
     if resource.capacity > 2**31 - 1:
         raise Error("E301", f"{name}: capacity exceeds the target table size limit", span)
@@ -105,6 +122,9 @@ def populate(resources: dict[str, Map], entries: dict):
         if not isinstance(records, dict):
             raise ValueError(f"{name}: entries must be a JSON object")
         table = resources[name].clone()
+        # An update may replace an existing key. Within the update itself, two
+        # spellings of one wire key would make the outcome depend on JSON order.
+        supplied = set()
         for key, value in records.items():
             if (table.key_type is Port or is_unsigned_type(table.key_type)) and isinstance(
                 key, str
@@ -113,6 +133,9 @@ def populate(resources: dict[str, Map], entries: dict):
             decoded = (
                 IPv4Network(key) if isinstance(table, PrefixMap) else _decode(table.key_type, key)
             )
+            if decoded in supplied:
+                raise ValueError(f"{name}: repeated table key {decoded} in one batch")
+            supplied.add(decoded)
             table[decoded] = _decode(table.value_type, value)
         pending[name] = table
     resources.update(pending)
@@ -195,8 +218,8 @@ def table_commands(directory: str | Path) -> list[str]:
     """Return data-plane initialization commands without contacting a switch."""
     path = Path(directory)
     try:
-        schema_file = json.loads((path / "resources.json").read_text(encoding="utf-8"))
-        entries = json.loads((path / "entries.json").read_text(encoding="utf-8"))
+        schema_file = load_control_json((path / "resources.json").read_text(encoding="utf-8"))
+        entries = load_control_json((path / "entries.json").read_text(encoding="utf-8"))
         if any(
             type(obj["version"]) is not int or obj["version"] != 1 for obj in (schema_file, entries)
         ):

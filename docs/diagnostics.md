@@ -34,3 +34,5 @@ Example structured diagnostic for an unchecked IPv4 read, using one-based positi
 Retain the original backend message as related detail. If no reliable source mapping exists, identify the generated symbol and compiler stage instead of guessing a Python location. Keep stable codes across wording changes.
 
 A malformed Ethernet frame is a packet drop. Invalid hexadecimal input is an invocation error. An entries file containing malformed JSON gives E502. A well-formed entry that violates the program's types or requests an unknown resource gives E102. Missing tools, unusable versions and unusable target output give E501. If p4c rejects the program, E401 includes its message in `related`.
+
+Repeated names in a JSON object give E502 at the file boundary. Distinct names that decode to the same table key in one batch give E102 during type checking. Neither failure changes the session or publishes build artifacts.
