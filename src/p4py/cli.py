@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 
 from .diagnostics import Error, Span
+from .control import table_commands
 from .runtime import capture, stream
 
 
@@ -18,20 +19,38 @@ def main() -> int:
     build_cmd = commands.add_parser("build", help="emit a v1model pipeline and JSON metadata")
     build_cmd.add_argument("-o", "--output", type=Path, required=True)
     build_cmd.add_argument("--verify", action="store_true", help="also compile with p4c-bm2-ss")
+    tables_cmd = commands.add_parser("table-commands", help="print simple_switch_CLI entries")
+    tables_cmd.add_argument("directory", type=Path)
+    for command in (simulate_cmd, build_cmd):
+        command.add_argument("--entries", type=Path, help="JSON file of typed resource entries")
     for command in (check_cmd, simulate_cmd, build_cmd):
         command.add_argument("source", type=Path)
     args = parser.parse_args()
     try:
+        if args.command == "table-commands":
+            for line in table_commands(args.directory):
+                print(line)
+            return 0
         if not args.source.is_file():
             raise Error("E502", "Source file not found", Span(args.source.name))
+        entries = {}
+        if getattr(args, "entries", None):
+            try:
+                entries = json.loads(args.entries.read_text(encoding="utf-8"))
+                if not isinstance(entries, dict):
+                    raise ValueError("Expected a JSON object keyed by resource")
+            except (OSError, ValueError) as exc:
+                raise Error("E502", str(exc), Span(args.entries.name)) from None
         if args.command == "simulate":
-            stream(capture(args.source.resolve()), args.ingress)
+            session = capture(args.source.resolve())
+            session.install(entries)
+            stream(session, args.ingress)
             return 0
         from .compiler import build, check
         if args.command == "check":
             report = check(args.source, syntax_only=args.syntax_only)
         else:
-            report = build(args.source, args.output, verify=args.verify)
+            report = build(args.source, args.output, verify=args.verify, entries=entries)
         print(json.dumps(report, sort_keys=True))
         return 0
     except Error as exc:

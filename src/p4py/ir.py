@@ -41,10 +41,36 @@ class Branch:
     no: list[Operation] = field(default_factory=list)
 
 
-Operation = Finish | Branch
+@dataclass(frozen=True)
+class Parameter:
+    name: str
+    kind: type
+    bits: int
+
+
+@dataclass(frozen=True)
+class Table:
+    name: str
+    symbol: str
+    match: str
+    capacity: int
+    key: Parameter
+    parameters: tuple[Parameter, ...]
+    span: Span
+
+
+@dataclass(frozen=True)
+class Lookup:
+    span: Span
+    table: Table
+    key: Expr
+
+
+Operation = Finish | Branch | Lookup
 
 
 @dataclass
 class Plan:
     origin: Span
     operations: list[Operation] = field(default_factory=list)
+    tables: dict[str, Table] = field(default_factory=dict)

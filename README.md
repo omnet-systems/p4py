@@ -2,7 +2,7 @@
 
 Write a packet processor in Python. Test it locally. Compile it to readable P4₁₆.
 
-**Milestone 1.** The forwarding example runs directly and compiles for BMv2. See the [roadmap](docs/roadmap.md) for implemented features. The following map example is the next milestone.
+**Milestone 2.** The forwarding and Ethernet switch examples run directly and compile for BMv2. See the [roadmap](docs/roadmap.md) for verification evidence.
 
 ```python
 from p4py import MAC, Map, Port, drop, run, send
@@ -39,6 +39,10 @@ python -m pip install -e .
 echo 02000000000102000000000288b5 | python examples/forwarding.py
 p4py check examples/forwarding.py
 p4py build examples/forwarding.py -o build/forwarding
+echo '{"ports":{"02:00:00:00:00:01":2}}' > build/ports.json
+echo 02000000000102000000000288b5 | p4py simulate examples/ethernet_switch.py --entries build/ports.json
+p4py build examples/ethernet_switch.py -o build/switch --entries build/ports.json
+p4py table-commands build/switch
 python -m unittest discover -s tests
 ```
 

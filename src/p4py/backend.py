@@ -2,8 +2,9 @@
 from dataclasses import asdict
 from textwrap import dedent
 
+from .control import encoded_entries, schema
 from .diagnostics import Span
-from .ir import Branch, Expr, Finish, Operation, Plan
+from .ir import Branch, Expr, Finish, Lookup, Operation, Plan, Table
 
 
 def expression(value: Expr) -> str:
@@ -13,6 +14,14 @@ def expression(value: Expr) -> str:
         return str(value.args[0])
     if value.op == "ingress":
         return "standard_metadata.ingress_port"
+    if value.op == "field":
+        return "hdr." + ".".join(value.args)
+    if value.op == "present":
+        return f"meta.{value.args[0]}_present"
+    if value.op == "parameter":
+        return "meta." + "_".join(value.args)
+    if value.op == "not":
+        return f"!({expression(value.args[0])})"
     left, right = value.args
     return f"({expression(left)} {value.op} {expression(right)})"
 
@@ -44,8 +53,45 @@ class Emitter:
                 self.emit("} else {", op.span, indent=indent)
                 self.operations(op.no, indent + 1)
                 self.emit("}", op.span, indent=indent)
+            elif isinstance(op, Lookup):
+                sym = op.table.symbol
+                self.emit(f"meta.{sym}_key = {expression(op.key)};", op.span, indent=indent)
+                self.emit(f"{sym}.apply();", op.span, indent=indent)
             else:
                 raise AssertionError(f"Unknown operation {op!r}")
+
+    def metadata(self):
+        self.emit("struct metadata_t {")
+        for table in self.plan.tables.values():
+            sym = table.symbol
+            self.emit(f"bit<{table.key.bits}> {sym}_key;", table.span, indent=1)
+            self.emit(f"bool {sym}_present;", table.span, indent=1)
+            for p in table.parameters:
+                self.emit(f"bit<{p.bits}> {sym}_{p.name};", table.span, indent=1)
+        self.emit("}")
+
+    def table(self, table: Table):
+        sym = table.symbol
+        parameters = ", ".join(f"bit<{p.bits}> arg_{p.name}" for p in table.parameters)
+        self.emit(f'@name(".{sym}_hit") action {sym}_hit({parameters}) {{', table.span, indent=1)
+        self.emit(f"meta.{sym}_present = true;", table.span, indent=2)
+        for p in table.parameters:
+            self.emit(f"meta.{sym}_{p.name} = arg_{p.name};", table.span, indent=2)
+        self.emit(f"""
+            }}
+            action {sym}_miss() {{
+                meta.{sym}_present = false;
+            }}
+            @name(".{sym}") table {sym} {{
+                key = {{ meta.{sym}_key : {table.match}; }}
+                actions = {{
+                    {sym}_hit;
+                    @defaultonly {sym}_miss;
+                }}
+                size = {table.capacity};
+                const default_action = {sym}_miss();
+            }}
+        """, table.span, indent=1)
 
     def render(self):
         self.emit("""
@@ -60,8 +106,9 @@ class Emitter:
             struct headers_t {
                 ethernet_t ethernet;
             }
-            struct metadata_t {}
-
+        """)
+        self.metadata()
+        self.emit("""
             parser Parse(packet_in input_packet, out headers_t hdr, inout metadata_t meta,
                          inout standard_metadata_t standard_metadata) {
                 state start {
@@ -76,11 +123,15 @@ class Emitter:
 
             control IngressImpl(inout headers_t hdr, inout metadata_t meta,
                                 inout standard_metadata_t standard_metadata) {
-                apply {
-                    if (standard_metadata.parser_error != error.NoError) {
-                        mark_to_drop(standard_metadata);
-                    } else {
         """)
+        for table in self.plan.tables.values():
+            self.table(table)
+        self.emit("""
+            apply {
+                if (standard_metadata.parser_error != error.NoError) {
+                    mark_to_drop(standard_metadata);
+                } else {
+        """, indent=1)
         self.operations(self.plan.operations, 3)
         self.emit("""
                     }
@@ -112,12 +163,12 @@ def report(plan: Plan) -> dict:
         "version": 1, "target": "bmv2-v1model", "verified": False,
         "parser": {"paths": [["ethernet"]], "max_bytes": 14},
         "checksums": {"verify": [], "update": []},
-        "resources": [], "unsupported": [], "physical_allocation": None,
+        "resources": schema(plan), "unsupported": [], "physical_allocation": None,
     }
 
 
-def artifacts(plan: Plan) -> dict:
+def artifacts(plan: Plan, resources: dict) -> dict:
     program, mappings = Emitter(plan).render()
     return {"program.p4": program, "source-map.json": mappings, "report.json": report(plan),
-            "resources.json": {"version": 1, "resources": []},
-            "entries.json": {"version": 1, "entries": []}}
+            "resources.json": {"version": 1, "resources": schema(plan)},
+            "entries.json": {"version": 1, "entries": encoded_entries(plan, resources)}}

@@ -21,3 +21,8 @@ Complete the smallest end-to-end path before generalizing. A missing backend is 
   Independent builds matched byte for byte. Five full frames from 60 to 1514 bytes
   left port 1 unchanged in a private Linux network namespace. File input confirmed
   a drop at 13 bytes and an intact 14-byte header on send.
+- **M2** passed 76 fast tests and three target tests on Python 3.11 with the
+  same tools. On a single switch instance the empty MAC table dropped a frame,
+  an installed entry forwarded it to port 2, a different key missed, and
+  replacing the entry selected port 0. The test also checked the compiled table
+  and action schemas, installed key, complete output bytes and rebuild stability.

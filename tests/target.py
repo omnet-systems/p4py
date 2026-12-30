@@ -55,6 +55,32 @@ class TargetTests(unittest.TestCase):
         check_pcap(self.pipeline("forwarding"), [BASELINE, short, BASELINE[:14]],
                    {0: [], 1: [BASELINE, BASELINE[:14]], 2: []}, drops=[1])
 
+    def test_03_same_pipeline_miss_hit_and_zero(self):
+        from switch import Switch
+        from p4py import table_commands
+
+        output = self.pipeline("ethernet_switch")
+        schema = json.loads((output / "resources.json").read_text())["resources"][0]
+        native = json.loads((output / "program.json").read_text())
+        table = next(t for p in native["pipelines"] for t in p["tables"] if t["name"] == schema["table"])
+        self.assertEqual(table["match_type"], "exact")
+        self.assertEqual(table["max_size"], 4096)
+        action = next(a for a in native["actions"] if a["name"] == schema["action"])
+        self.assertEqual([param["bitwidth"] for param in action["runtime_data"]], [9])
+        populated = self.root / "initial"
+        build(EXAMPLES / "ethernet_switch.py", populated, entries=VECTORS[3]["entries"])
+        self.assertEqual((output / "program.p4").read_bytes(), (populated / "program.p4").read_bytes())
+        with Switch(output) as target:
+            target.expect(BASELINE, None)
+            command, = table_commands(populated)
+            response = target.command(command)
+            self.assertIn("Entry has been added", response)
+            self.assertIn("020000000001", target.command(f"table_dump {schema['table']}"))
+            target.expect(BASELINE, 2, BASELINE)
+            target.expect(BASELINE[:5] + b"\x33" + BASELINE[6:], None)
+            target.command(f"table_modify {schema['table']} {schema['action']} 0 0")
+            target.expect(BASELINE, 0, BASELINE)
+
 
 def main():
     for tool in [*PINS, "simple_switch_CLI", "unshare", "ip"]:

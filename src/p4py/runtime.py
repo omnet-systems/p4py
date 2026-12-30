@@ -10,10 +10,12 @@ import runpy
 import sys
 from typing import Callable
 
-from .analyze import analyze
+from .analyze import Analyzer
+from .control import populate
 from .diagnostics import Error, Span
 from .packets import Malformed, Packet
-from .source import check_registration
+from .resources import activate
+from .source import check_registration, resolve
 from .values import Decision, Frame, Port, Result, drop
 
 Callback = Callable[[Packet], Decision]
@@ -24,8 +26,18 @@ class Session:
     """A validated Python callback with per-session resources and fresh packet views."""
 
     def __init__(self, callback: Callback):
-        self.plan = analyze(callback)
+        analyzer = Analyzer(resolve(callback))
+        self.plan = analyzer.analyze()
+        self._originals = analyzer.bindings
+        self.resources = {name: original.clone() for name, original in self._originals.items()}
         self._callback = callback
+
+    def install(self, entries: dict) -> None:
+        """Install a JSON-compatible batch on this session only."""
+        try:
+            populate(self.resources, entries)
+        except (TypeError, ValueError) as exc:
+            raise Error("E102", f"Invalid entries: {exc}", self.plan.origin) from None
 
     def process(self, frame: bytes | Frame, *, ingress: int = 0) -> Result:
         if isinstance(frame, Frame):
@@ -37,7 +49,9 @@ class Session:
             packet = Packet(frame)
         except Malformed:
             return Result(drop(), None)
-        decision = self._callback(packet)
+        copies = {obj: self.resources[name] for name, obj in self._originals.items()}
+        with activate(copies):
+            decision = self._callback(packet)
         if not isinstance(decision, Decision):
             raise Error("E002", "Expected send(port) or drop()", self.plan.origin)
         return Result(decision, None if decision.port is None else packet.serialize())

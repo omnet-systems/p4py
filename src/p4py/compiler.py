@@ -11,9 +11,10 @@ from .diagnostics import Error, Span
 from .source import check_registration
 
 
-def _worker(path: Path, operation: str) -> dict:
+def _worker(path: Path, operation: str, entries: dict | None = None) -> dict:
     process = subprocess.run([sys.executable, "-m", "p4py._worker", str(path.resolve()), operation],
-                             capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                             capture_output=True, text=True,
+                             input=json.dumps(entries if entries is not None else {}, sort_keys=True))
     if process.stderr:
         sys.stderr.write(process.stderr)
     if process.returncode:
@@ -92,9 +93,10 @@ def _publish(stage: Path, out: Path):
         raise
 
 
-def build(source: str | Path, output: str | Path, *, verify: bool = False) -> dict:
+def build(source: str | Path, output: str | Path, *, verify: bool = False,
+          entries: dict | None = None) -> dict:
     """Publish a complete artifact set only when all requested stages succeed."""
-    files = _worker(Path(source), "build")
+    files = _worker(Path(source), "build", entries)
     out = Path(output).absolute()
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent, prefix=".p4py-") as tmp:
