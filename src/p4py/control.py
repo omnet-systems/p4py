@@ -2,16 +2,17 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from ipaddress import IPv4Address, IPv4Network, IPv6Address
 import json
 from pathlib import Path
 import re
 
 from .diagnostics import Error, Span
 from .ir import Parameter, Plan, Table
-from .resources import MAC, Map
+from .resources import MAC, Map, PrefixMap, record_fields
 from .values import Port
 
-WIDTHS = {MAC: 48, Port: 9}
+WIDTHS = {MAC: 48, Port: 9, IPv4Address: 32, IPv6Address: 128}
 
 
 def describe(name: str, resource: Map, span: Span) -> Table:
@@ -20,8 +21,14 @@ def describe(name: str, resource: Map, span: Span) -> Table:
     if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", name):
         raise Error("E301", "Use an ASCII resource identifier on this target", span)
     key, value = resource.key_type, resource.value_type
-    return Table(name, "p4py_" + name, "exact", resource.capacity,
-                 Parameter("key", key, WIDTHS[key]), (Parameter("value", value, WIDTHS[value]),), span)
+    match = "lpm" if isinstance(resource, PrefixMap) else "exact"
+    fields = record_fields(value) or (("value", value),)
+    for field, _ in fields:
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", field) or field in ("key", "present"):
+            raise Error("E301", f"Record field {field!r} conflicts with target metadata", span)
+    parameters = tuple(Parameter(n, kind, WIDTHS[kind]) for n, kind in fields)
+    return Table(name, "p4py_" + name, match, resource.capacity,
+                 Parameter("key", key, WIDTHS[key]), parameters, span)
 
 
 def schema(plan: Plan) -> list[dict]:
@@ -39,8 +46,16 @@ def schema(plan: Plan) -> list[dict]:
 
 
 def _decode(kind: type, value):
-    if kind is Port:
-        return Port(value)
+    fields = record_fields(kind)
+    if fields:
+        if not isinstance(value, dict) or set(value) != {n for n, _ in fields}:
+            raise ValueError(f"Expected fields {', '.join(n for n, _ in fields)}")
+        obj = object.__new__(kind)
+        for name, field_type in fields:
+            object.__setattr__(obj, name, _decode(field_type, value[name]))
+        return obj
+    if kind in (IPv4Address, IPv6Address) and not isinstance(value, str):
+        raise ValueError("Expected a textual IP address")
     return kind(value)
 
 
@@ -58,7 +73,8 @@ def populate(resources: dict[str, Map], entries: dict):
         for key, value in records.items():
             if table.key_type is Port and isinstance(key, str):
                 key = int(key, 10)
-            table[_decode(table.key_type, key)] = _decode(table.value_type, value)
+            decoded = IPv4Network(key) if isinstance(table, PrefixMap) else _decode(table.key_type, key)
+            table[decoded] = _decode(table.value_type, value)
         pending[name] = table
     resources.update(pending)
 
@@ -67,9 +83,16 @@ def encoded_entries(plan: Plan, resources: dict[str, Map]) -> list[dict]:
     rows = []
     for name, definition in sorted(plan.tables.items()):
         digits = (definition.key.bits + 3) // 4
-        for key, value in sorted(resources[name].items(), key=lambda kv: int(kv[0])):
-            rows.append({"resource": name, "key": f"0x{int(key):0{digits}x}",
-                         "parameters": [int(value)]})
+        table = resources[name]
+        fields = record_fields(table.value_type)
+        for key, value in table.items():
+            if isinstance(key, IPv4Network):
+                encoded = f"0x{int(key.network_address):0{digits}x}/{key.prefixlen}"
+            else:
+                encoded = f"0x{int(key):0{digits}x}"
+            parameters = [int(getattr(value, n)) for n, _ in fields] if fields else [int(value)]
+            rows.append({"resource": name, "key": encoded, "parameters": parameters})
+    rows.sort(key=lambda row: (row["resource"], row["key"]))
     return rows
 
 
@@ -89,11 +112,19 @@ def table_commands(directory: str | Path) -> list[str]:
             names = [table["table"], table["action"]]
             if not all(re.fullmatch(r"p4py_\w+", name, re.ASCII) for name in names):
                 raise ValueError("Invalid symbol")
-            if not re.fullmatch(r"0x[0-9a-f]+", key) or int(key, 16) >= 1 << table["key_bits"]:
+            address, sep, length = key.partition("/")
+            if (not re.fullmatch(r"0x[0-9a-f]+", address)
+                    or not 1 <= table["key_bits"] <= 128 or int(address, 16) >= 1 << table["key_bits"]):
                 raise ValueError("Invalid encoded key")
+            if table["kind"] == "lpm":
+                if not re.fullmatch(r"[0-9]+", length) or int(length) > table["key_bits"]:
+                    raise ValueError("Invalid prefix length")
+            elif sep:
+                raise ValueError("Unexpected prefix length")
             parameters = []
             for param, value in zip(table["parameters"], row["parameters"], strict=True):
-                if type(value) is not int or not 0 <= value < 1 << param["bits"]:
+                if (type(value) is not int or not 1 <= param["bits"] <= 128
+                        or not 0 <= value < 1 << param["bits"]):
                     raise ValueError("Invalid action parameter")
                 if param["type"] == "Port":
                     Port(value)

@@ -26,3 +26,8 @@ Complete the smallest end-to-end path before generalizing. A missing backend is 
   an installed entry forwarded it to port 2, a different key missed, and
   replacing the entry selected port 0. The test also checked the compiled table
   and action schemas, installed key, complete output bytes and rebuild stability.
+- **M3** added fixed IPv4 parsing, range checks, helpers and longest-prefix
+  routing. The target suite checks 16 router cases and the empty-table miss on
+  BMv2, including /0 and /24, TTL boundaries, both rewritten MACs, payload and
+  padding, checksum bytes, and malformed packets. A second policy checks
+  arithmetic widening and scalar reads captured before a packet edit.

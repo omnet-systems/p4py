@@ -4,7 +4,15 @@ from textwrap import dedent
 
 from .control import encoded_entries, schema
 from .diagnostics import Span
-from .ir import Branch, Expr, Finish, Lookup, Operation, Plan, Table
+from .headers import LAYERS
+from .ir import Branch, Expr, Finish, Lookup, Operation, Plan, Save, Table
+
+
+def cast(value: Expr, width: int) -> str:
+    text = expression(value)
+    if value.width != width and value.op != "constant":
+        return f"(bit<{width}>)({text})"
+    return text
 
 
 def expression(value: Expr) -> str:
@@ -14,6 +22,10 @@ def expression(value: Expr) -> str:
         return str(value.args[0])
     if value.op == "ingress":
         return "standard_metadata.ingress_port"
+    if value.op == "valid":
+        return f"hdr.{value.args[0]}.isValid()"
+    if value.op == "temp":
+        return f"meta.edit_{value.args[0]}"
     if value.op == "field":
         return "hdr." + ".".join(value.args)
     if value.op == "present":
@@ -23,7 +35,8 @@ def expression(value: Expr) -> str:
     if value.op == "not":
         return f"!({expression(value.args[0])})"
     left, right = value.args
-    return f"({expression(left)} {value.op} {expression(right)})"
+    width = max(value.width, left.width, right.width)
+    return f"({cast(left, width)} {value.op} {cast(right, width)})"
 
 
 class Emitter:
@@ -45,8 +58,15 @@ class Emitter:
                 if op.port is None:
                     text = "mark_to_drop(standard_metadata);"
                 else:
-                    text = f"standard_metadata.egress_spec = {expression(op.port)};"
+                    text = f"standard_metadata.egress_spec = {cast(op.port, 9)};"
                 self.emit(text, op.span, indent=indent)
+                for layer, name, value in op.edits:
+                    self.emit(f"hdr.{layer}.{name} = {expression(value)};", op.span, indent=indent)
+                for layer in sorted({layer for layer, _, _ in op.edits} & self.plan.updates):
+                    self.emit(f"meta.dirty_{layer} = true;", op.span, indent=indent)
+            elif isinstance(op, Save):
+                self.emit(f"{expression(op.target)} = {cast(op.value, op.target.width)};",
+                          op.span, indent=indent)
             elif isinstance(op, Branch):
                 self.emit(f"if ({expression(op.test)}) {{", op.span, indent=indent)
                 self.operations(op.yes, indent + 1)
@@ -62,6 +82,10 @@ class Emitter:
 
     def metadata(self):
         self.emit("struct metadata_t {")
+        for layer in sorted(self.plan.updates):
+            self.emit(f"bool dirty_{layer};", indent=1)
+        for i, temp in enumerate(self.plan.temporaries):
+            self.emit(f"bit<{temp.width}> edit_{i};", indent=1)
         for table in self.plan.tables.values():
             sym = table.symbol
             self.emit(f"bit<{table.key.bits}> {sym}_key;", table.span, indent=1)
@@ -93,30 +117,66 @@ class Emitter:
             }}
         """, table.span, indent=1)
 
-    def render(self):
-        self.emit("""
-            #include <core.p4>
-            #include <v1model.p4>
+    def headers(self):
+        order = [name for name in LAYERS if name in self.plan.layers]
+        for layer in order:
+            self.emit(f"header {layer}_t {{")
+            for name, field in LAYERS[layer].layout.items():
+                self.emit(f"bit<{field.bits}> {name};", indent=1)
+            self.emit("}")
+        self.emit("struct headers_t {")
+        for layer in order:
+            self.emit(f"{layer}_t {layer};", indent=1)
+        self.emit("}")
 
-            header ethernet_t {
-                bit<48> dst;
-                bit<48> src;
-                bit<16> ethertype;
-            }
-            struct headers_t {
-                ethernet_t ethernet;
-            }
-        """)
-        self.metadata()
+    def parser(self):
         self.emit("""
             parser Parse(packet_in input_packet, out headers_t hdr, inout metadata_t meta,
                          inout standard_metadata_t standard_metadata) {
                 state start {
                     input_packet.extract(hdr.ethernet);
-                    transition accept;
+        """)
+        if "ipv4" in self.plan.layers:
+            self.emit("""
+                transition select(hdr.ethernet.ethertype) {
+                    0x0800: parse_ipv4;
+                    default: accept;
                 }
-            }
+            """, indent=2)
+            self.emit("""
+                }
+                state parse_ipv4 {
+                    input_packet.extract(hdr.ipv4);
+                    verify(hdr.ipv4.version == 4 && hdr.ipv4.ihl == 5, error.NoMatch);
+                    verify((hdr.ipv4.flags & 1) == 0 && hdr.ipv4.fragment_offset == 0, error.NoMatch);
+                    verify(hdr.ipv4.total_length >= 20, error.NoMatch);
+                    verify((bit<32>)hdr.ipv4.total_length + 14 <= standard_metadata.packet_length,
+                           error.PacketTooShort);
+            """, indent=1)
+        self.emit("transition accept;", indent=2)
+        self.emit("}", indent=1)
+        self.emit("}")
 
+    def checksums(self):
+        self.emit("control Update(inout headers_t hdr, inout metadata_t meta) {")
+        self.emit("apply {", indent=1)
+        if "ipv4" in self.plan.updates:
+            self.emit("""
+                update_checksum(meta.dirty_ipv4 && hdr.ipv4.isValid(),
+                    { hdr.ipv4.version, hdr.ipv4.ihl, hdr.ipv4.diffserv, hdr.ipv4.total_length,
+                      hdr.ipv4.identification, hdr.ipv4.flags, hdr.ipv4.fragment_offset,
+                      hdr.ipv4.ttl, hdr.ipv4.protocol, hdr.ipv4.src, hdr.ipv4.dst },
+                    hdr.ipv4.checksum, HashAlgorithm.csum16);
+            """, indent=2)
+        self.emit("}", indent=1)
+        self.emit("}")
+
+    def render(self):
+        self.emit("#include <core.p4>\n#include <v1model.p4>")
+        self.headers()
+        self.metadata()
+        self.parser()
+        self.emit("""
             control Verify(inout headers_t hdr, inout metadata_t meta) {
                 apply {}
             }
@@ -126,12 +186,14 @@ class Emitter:
         """)
         for table in self.plan.tables.values():
             self.table(table)
+        self.emit("apply {", indent=1)
+        for layer in sorted(self.plan.updates):
+            self.emit(f"meta.dirty_{layer} = false;", indent=2)
         self.emit("""
-            apply {
-                if (standard_metadata.parser_error != error.NoError) {
-                    mark_to_drop(standard_metadata);
-                } else {
-        """, indent=1)
+            if (standard_metadata.parser_error != error.NoError) {
+                mark_to_drop(standard_metadata);
+            } else {
+        """, indent=2)
         self.operations(self.plan.operations, 3)
         self.emit("""
                     }
@@ -143,13 +205,16 @@ class Emitter:
                 apply {}
             }
 
-            control Update(inout headers_t hdr, inout metadata_t meta) {
-                apply {}
-            }
-
+        """)
+        self.checksums()
+        self.emit("""
             control Emit(packet_out output_packet, in headers_t hdr) {
                 apply {
-                    output_packet.emit(hdr.ethernet);
+        """)
+        for name in LAYERS:
+            if name in self.plan.layers:
+                self.emit(f"output_packet.emit(hdr.{name});", indent=2)
+        self.emit("""
                 }
             }
 
@@ -159,10 +224,15 @@ class Emitter:
 
 
 def report(plan: Plan) -> dict:
+    paths = [["ethernet"]]
+    if "ipv4" in plan.layers:
+        paths.append(["ethernet", "ipv4"])
     return {
         "version": 1, "target": "bmv2-v1model", "verified": False,
-        "parser": {"paths": [["ethernet"]], "max_bytes": 14},
-        "checksums": {"verify": [], "update": []},
+        "parser": {"paths": paths, "max_bytes": max(sum(LAYERS[p].size() for p in path)
+                                                    for path in paths),
+                   "profile": "fixed headers, unfragmented IPv4"},
+        "checksums": {"verify": [], "update": sorted(plan.updates)},
         "resources": schema(plan), "unsupported": [], "physical_allocation": None,
     }
 

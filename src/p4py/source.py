@@ -9,13 +9,32 @@ import types
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NoReturn
+from typing import Callable, NoReturn
 
 from .diagnostics import Error, Span
 
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _GUARD = ast.dump(ast.parse('__name__ == "__main__"', mode="eval").body)
 _HINT = 'End the file with: if __name__ == "__main__": run(callback)'
+_MISSING = object()
+
+
+@dataclass(frozen=True)
+class Binding:
+    """A reachable construction value watched by the original Python callback."""
+    name: str
+    span: Span
+    expected: object
+    read: Callable[[], object]
+
+    def check(self):
+        try:
+            value = self.read()
+        except (AttributeError, ValueError):
+            value = _MISSING
+        if value is not self.expected:
+            raise Error("E101", f"{self.name} changed after registration", self.span,
+                        "Construct a new session after changing configuration.")
 
 
 @dataclass(frozen=True, eq=False)
@@ -25,6 +44,19 @@ class Source:
     receiver: object | None
     file: str
     lines: tuple[str, ...] = field(repr=False)
+    local_names: frozenset[str] = field(repr=False)
+    fn: types.FunctionType = field(repr=False)
+
+    def binding(self, name: str, node: ast.AST) -> Binding:
+        fn = self.fn
+        if name in fn.__code__.co_freevars:
+            cell = fn.__closure__[fn.__code__.co_freevars.index(name)]
+            def read():
+                return cell.cell_contents
+        else:
+            def read():
+                return fn.__globals__.get(name, fn.__builtins__.get(name, _MISSING))
+        return Binding(name, self.span(node), self.env[name], read)
 
     def span(self, node: ast.AST) -> Span:
         """Return the node's span, or the function's if the node has no position."""
@@ -140,7 +172,7 @@ def resolve(fn: object) -> Source:
             env[name] = cell.cell_contents
         except ValueError:
             reject(f"Closure variable {name!r} has no value")
-    return Source(node, env, receiver, parsed.file, parsed.lines)
+    return Source(node, env, receiver, parsed.file, parsed.lines, frozenset(code.co_varnames), fn)
 
 
 class _Scope:

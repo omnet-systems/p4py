@@ -29,6 +29,7 @@ class Session:
         analyzer = Analyzer(resolve(callback))
         self.plan = analyzer.analyze()
         self._originals = analyzer.bindings
+        self._captures = tuple(analyzer.captures.values())
         self.resources = {name: original.clone() for name, original in self._originals.items()}
         self._callback = callback
 
@@ -40,13 +41,15 @@ class Session:
             raise Error("E102", f"Invalid entries: {exc}", self.plan.origin) from None
 
     def process(self, frame: bytes | Frame, *, ingress: int = 0) -> Result:
+        for binding in self._captures:
+            binding.check()
         if isinstance(frame, Frame):
             if ingress != 0:
                 raise ValueError("ingress is already set in the frame")
         else:
             frame = Frame(frame, ingress)
         try:
-            packet = Packet(frame)
+            packet = Packet(frame, self.plan.layers)
         except Malformed:
             return Result(drop(), None)
         copies = {obj: self.resources[name] for name, obj in self._originals.items()}

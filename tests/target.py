@@ -81,6 +81,53 @@ class TargetTests(unittest.TestCase):
             target.command(f"table_modify {schema['table']} {schema['action']} 0 0")
             target.expect(BASELINE, 0, BASELINE)
 
+    def test_04_router(self):
+        from switch import Switch
+        from p4py import table_commands
+        from router_vectors import ROUTES, router_cases, ipv4_frame
+
+        output = self.pipeline("ipv4_router")
+        rows = self.root / "router-initial"
+        build(EXAMPLES / "ipv4_router.py", rows, entries=ROUTES)
+        tables = json.loads((output / "resources.json").read_text())["resources"]
+        table, = tables
+        native = json.loads((output / "program.json").read_text())
+        actual = next(t for p in native["pipelines"] for t in p["tables"] if t["name"] == table["table"])
+        self.assertEqual((actual["match_type"], actual["max_size"]), ("lpm", 65536))
+        action = next(a for a in native["actions"] if a["name"] == table["action"])
+        self.assertEqual([p["bitwidth"] for p in action["runtime_data"]], [9, 48, 48])
+        with Switch(output) as target:
+            target.expect(ipv4_frame(), None)
+            for command in table_commands(rows):
+                self.assertIn("Entry has been added", target.command(command))
+            dump = target.command("table_dump " + table["table"])
+            self.assertIn("c0000200/24", dump)
+            self.assertIn("00000000/0", dump)
+            for name, data, port, expected in router_cases():
+                with self.subTest(case=name):
+                    target.expect(data, port, expected)
+
+    def test_05_arithmetic_and_pre_edit_value(self):
+        from switch import Switch
+        from router_vectors import ipv4_frame
+        source = self.root / "editing.py"
+        source.write_text("""from p4py import run, send, drop
+def route(pkt):
+    ip = pkt.ipv4
+    if ip is None: return drop()
+    old = ip.ttl
+    if old >= 255: return drop()
+    ip.ttl = old + 1
+    if ip.ttl == 255 and old == 254: return send(2)
+    return send(1)
+if __name__ == "__main__": run(route)
+""")
+        build(source, self.root / "edited", verify=True)
+        with Switch(self.root / "edited") as target:
+            for ttl in (0, 1, 253, 254):
+                target.expect(ipv4_frame(ttl=ttl), 2 if ttl == 254 else 1, ipv4_frame(ttl=ttl+1))
+            target.expect(ipv4_frame(ttl=255), None)
+
 
 def main():
     for tool in [*PINS, "simple_switch_CLI", "unshare", "ip"]:

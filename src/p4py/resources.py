@@ -3,10 +3,13 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from functools import partial
+from ipaddress import IPv4Address, IPv4Network, IPv6Address
 import re
-from typing import Generic, TypeVar
+from types import MemberDescriptorType
+from typing import Generic, TypeVar, get_type_hints
+from weakref import WeakKeyDictionary
 
 from .values import Port
 
@@ -57,8 +60,89 @@ def _mac(value: MAC) -> MAC:
     return value
 
 
-# Each supported type maps to a function returning a validated, immutable snapshot.
-_SNAPSHOTS = {MAC: _mac, Port: Port}
+def _port(value: int) -> Port:
+    if issubclass(type(value), int) and type(value) is not bool:
+        value = int.__index__(value)  # Drop subclasses so their methods are never called.
+    return Port(value)
+
+
+def _ipv4(value: IPv4Address) -> IPv4Address:
+    if type(value) is not IPv4Address:
+        raise TypeError(f"expected an IPv4Address, got {type(value).__name__}")
+    return IPv4Address(int(value))
+
+
+def _ipv6(value: IPv6Address) -> IPv6Address:
+    if type(value) is not IPv6Address:
+        raise TypeError(f"expected an IPv6Address, got {type(value).__name__}")
+    if value.scope_id is not None:
+        raise ValueError("an IPv6 scope identifier has no 128-bit encoding")
+    return IPv6Address(int(value))
+
+
+# Each scalar type maps to a function returning a validated, immutable snapshot.
+_SNAPSHOTS = {MAC: _mac, Port: _port, IPv4Address: _ipv4, IPv6Address: _ipv6}
+_SCALARS = "MAC, Port, IPv4Address or IPv6Address"
+
+# Annotations are resolved once, while the defining module can still be imported.
+_records: WeakKeyDictionary[type, tuple[tuple[str, type], ...]] = WeakKeyDictionary()
+
+
+def _is_scalar(kind) -> bool:
+    return isinstance(kind, type) and kind in _SNAPSHOTS
+
+
+def record_fields(kind: type) -> tuple[tuple[str, type], ...]:
+    """Return a record's field names and types in declaration order, or () for a scalar."""
+    if _is_scalar(kind):
+        return ()
+    if type(kind) is not type or "__dataclass_fields__" not in vars(kind):
+        raise TypeError(f"expected {_SCALARS}, or a dataclass of them, got {kind!r}")
+    if kind not in _records:
+        _records[kind] = _inspect_record(kind)
+    return _records[kind]
+
+
+def _inspect_record(kind: type) -> tuple[tuple[str, type], ...]:
+    name = kind.__name__
+    try:
+        hints = get_type_hints(kind, include_extras=True)
+    except Exception as exc:
+        raise TypeError(f"{name}: cannot resolve field annotations: {exc}") from None
+    result = tuple((field.name, hints[field.name]) for field in fields(kind))
+    if not result:
+        raise TypeError(f"{name}: a record needs at least one field")
+    for field_name, field_type in result:
+        if not _is_scalar(field_type):
+            raise TypeError(f"{name}.{field_name}: expected {_SCALARS}, got {field_type!r}")
+        # A field must be plain storage, as other descriptors would run code on access.
+        attribute = next((vars(base)[field_name] for base in kind.__mro__
+                          if field_name in vars(base)), None)
+        if type(attribute) is not MemberDescriptorType and any(
+                hasattr(type(attribute), hook) for hook in ("__get__", "__set__", "__delete__")):
+            raise TypeError(f"{name}.{field_name}: descriptor fields are unsupported")
+    if hasattr(kind, "__del__"):
+        raise TypeError(f"{name}: records with __del__ are unsupported")
+    object.__new__(kind)  # Raises TypeError for subclasses of built-in containers and scalars.
+    return result
+
+
+def _snapshot(kind: type, value):
+    """Validate and copy a value without running constructors or methods of a record."""
+    if kind in _SNAPSHOTS:
+        return _SNAPSHOTS[kind](value)
+    if type(value) is not kind:
+        raise TypeError(f"expected a {kind.__name__}, got {type(value).__name__}")
+    result = object.__new__(kind)
+    for name, field_type in record_fields(kind):
+        try:
+            item = _SNAPSHOTS[field_type](object.__getattribute__(value, name))
+        except AttributeError:
+            raise TypeError(f"{kind.__name__}.{name} is not set") from None
+        except (TypeError, ValueError) as exc:
+            raise type(exc)(f"{kind.__name__}.{name}: {exc}") from None
+        object.__setattr__(result, name, item)
+    return result
 
 
 class Map(Generic[K, V]):
@@ -66,22 +150,28 @@ class Map(Generic[K, V]):
 
     def __class_getitem__(cls, parameters):
         if not isinstance(parameters, tuple) or len(parameters) != 2:
-            raise TypeError("Map needs a key type and a value type, as in Map[MAC, Port]")
-        for kind in parameters:
-            if not isinstance(kind, type) or kind not in _SNAPSHOTS:
-                raise TypeError(f"Map supports MAC and Port, got {kind!r}")
+            raise TypeError(f"{cls.__name__} needs a key type and a value type")
+        key_type, value_type = parameters
+        cls._check_key_type(key_type)
+        record_fields(value_type)
         return partial(cls, _types=parameters)
+
+    @classmethod
+    def _check_key_type(cls, kind) -> None:
+        if not _is_scalar(kind):
+            raise TypeError(f"{cls.__name__} keys must be {_SCALARS}, got {kind!r}")
 
     def __init__(self, *, capacity: int, _types: tuple[type, type] | None = None):
         if _types is None:
-            raise TypeError("Map needs types, as in Map[MAC, Port](capacity=1024)")
+            name = type(self).__name__
+            raise TypeError(f"{name} needs types, as in {name}[IPv4Address, Port](capacity=1024)")
         if not isinstance(capacity, int) or isinstance(capacity, bool):
             raise TypeError("capacity must be an integer")
         if capacity <= 0:
             raise ValueError(f"capacity must be positive, got {capacity}")
         self._key_type, self._value_type = _types
         self._capacity = capacity
-        self._entries: dict[K, V] = {}
+        self._entries: dict = {}  # Encoded key -> private value, copied whenever it is read.
 
     @property
     def capacity(self) -> int:
@@ -99,16 +189,28 @@ class Map(Generic[K, V]):
         copies = _copies.get()
         return self if copies is None else copies.get(self, self)
 
+    def _encode_key(self, key):
+        """Validate an inserted key and return its hashable stored form."""
+        return _SNAPSHOTS[self._key_type](key)
+
+    def _decode_key(self, stored):
+        return stored
+
+    def _find(self, key: K) -> V | None:
+        return self._entries.get(key)
+
     def get(self, key: K) -> V | None:
-        return self._current()._entries.get(_SNAPSHOTS[self._key_type](key))
+        """Return a copy of the matching value, or None on a miss."""
+        value = self._current()._find(_SNAPSHOTS[self._key_type](key))
+        return None if value is None else _snapshot(self._value_type, value)
 
     def __setitem__(self, key: K, value: V) -> None:
         if _copies.get() is not None:
             raise TypeError("a Map is read-only while packets are processed")
-        key = _SNAPSHOTS[self._key_type](key)
-        value = _SNAPSHOTS[self._value_type](value)
+        key = self._encode_key(key)
+        value = _snapshot(self._value_type, value)
         if key not in self._entries and len(self._entries) >= self._capacity:
-            raise ValueError(f"Map is full (capacity {self._capacity})")
+            raise ValueError(f"{type(self).__name__} is full (capacity {self._capacity})")
         self._entries[key] = value
 
     def __len__(self) -> int:
@@ -116,13 +218,41 @@ class Map(Generic[K, V]):
 
     def items(self) -> tuple[tuple[K, V], ...]:
         """Return a snapshot of the entries in insertion order."""
-        return tuple(self._current()._entries.items())
+        return tuple((self._decode_key(key), _snapshot(self._value_type, value))
+                     for key, value in self._current()._entries.items())
 
     def clone(self) -> Map[K, V]:
         """Return an independent table with the same types, capacity and entries."""
         copy = type(self)(capacity=self._capacity, _types=(self._key_type, self._value_type))
         copy._entries = dict(self._current()._entries)
         return copy
+
+
+class PrefixMap(Map):
+    """A longest-prefix table: insert by IPv4Network, look up by IPv4Address."""
+
+    @classmethod
+    def _check_key_type(cls, kind) -> None:
+        if kind is not IPv4Address:
+            raise TypeError(f"{cls.__name__} keys must be IPv4Address, got {kind!r}")
+
+    def _encode_key(self, key: IPv4Network) -> tuple[int, int]:
+        if type(key) is not IPv4Network:
+            raise TypeError(f"expected an IPv4Network, got {type(key).__name__}")
+        return key.prefixlen, int(key.network_address)
+
+    def _decode_key(self, stored: tuple[int, int]) -> IPv4Network:
+        length, address = stored
+        return IPv4Network((address, length))
+
+    def _find(self, key: IPv4Address):
+        address = int(key)
+        for length in range(32, -1, -1):
+            shift = 32 - length
+            value = self._entries.get((length, address >> shift << shift))
+            if value is not None:
+                return value
+        return None
 
 
 @contextmanager

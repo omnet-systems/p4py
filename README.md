@@ -2,7 +2,7 @@
 
 Write a packet processor in Python. Test it locally. Compile it to readable P4₁₆.
 
-**Milestone 2.** The forwarding and Ethernet switch examples run directly and compile for BMv2. See the [roadmap](docs/roadmap.md) for verification evidence.
+**Milestone 3.** The forwarding, Ethernet switch and IPv4 router examples run directly and compile for BMv2. See the [roadmap](docs/roadmap.md) for verification evidence.
 
 ```python
 from p4py import MAC, Map, Port, drop, run, send

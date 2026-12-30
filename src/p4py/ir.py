@@ -31,6 +31,14 @@ class Expr:
 class Finish:
     span: Span
     port: Expr | None
+    edits: tuple[tuple[str, str, Expr], ...] = ()
+
+
+@dataclass(frozen=True)
+class Save:
+    span: Span
+    target: Expr
+    value: Expr
 
 
 @dataclass
@@ -66,7 +74,7 @@ class Lookup:
     key: Expr
 
 
-Operation = Finish | Branch | Lookup
+Operation = Finish | Branch | Lookup | Save
 
 
 @dataclass
@@ -74,3 +82,6 @@ class Plan:
     origin: Span
     operations: list[Operation] = field(default_factory=list)
     tables: dict[str, Table] = field(default_factory=dict)
+    layers: set[str] = field(default_factory=lambda: {"ethernet"})
+    updates: set[str] = field(default_factory=set)
+    temporaries: list[Expr] = field(default_factory=list)
